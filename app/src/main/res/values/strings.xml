@@ -31,6 +31,10 @@
     <string name="retry">Retry</string>
     <string name="replay">Replay</string>
     <string name="edit_url">Change URL</string>
+    <string name="exit_title">Exit player?</string>
+    <string name="exit_message">Playback will stop and the app will close.</string>
+    <string name="exit_confirm">Exit</string>
+    <string name="exit_cancel">Cancel</string>
 
     <string name="transport_title_default">Current stream</string>
     <string name="transport_play_description">Play</string>

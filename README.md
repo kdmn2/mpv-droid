@@ -6,19 +6,22 @@ one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
 > **Status: implemented, built, installed and launched; runtime unverified.**
-> The latest build passed `./gradlew :app:testDebugUnitTest :app:lintDebug
-> :app:assembleDebug --no-daemon --rerun-tasks --console=plain` with 110 unit
-> tests passing, 0 failed, 0 skipped and lint 0 issues. Its `armeabi-v7a`
-> artifact is 25,900,513 bytes with SHA-256
-> `b856232835743d0947a7af5c262323c3810c15190b57512e7ce0c9aa67b5dcb3`; see
-> [docs/VERIFICATION.md](docs/VERIFICATION.md). It was installed with
-> `adb install -r` (data preserved) and launched to the foreground on the
-> 32-bit-only Chromecast (`sabrina`, Android 14/API 34, `armeabi-v7a`). **No UI,
-> control, playback or settings behavior was tested**, and no logs, screenshots
-> or preference files were read. All playback, menu, settings, seekbar, track,
-> grouping, overlay, picture, version and remote behavior remains unverified,
-> and the manual checks in [docs/TESTING.md](docs/TESTING.md) are still
-> unexecuted.
+> The latest four-fix build passed
+> `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon`
+> with 115 unit tests passing, 0 failed, 0 skipped and lint 0 issues. Its current
+> `armeabi-v7a` artifact is 25,971,728 bytes with SHA-256
+> `a2bd0b2d92b05d8d86d1cbd1d34374c8c5f67e37869e80d826d3f0e4c0c60dcc`. It was
+> installed with `adb install -r` (data preserved) and launched to the
+> foreground on the 32-bit-only Chromecast (`sabrina`, Android 14/API 34,
+> `armeabi-v7a`, serial `192.168.64.47:45047`); the installed base APK hash
+> matched the built artifact. **No UI, control, playback or settings behavior was
+> tested.** The new Back exit confirmation, overlay cleanup and 52 dp transport
+> buttons have not been exercised at runtime, and no logs, screenshots or
+> preference files were read. All playback, menu, settings, seekbar, track,
+> grouping, overlay, picture, version and remote behavior remains unverified.
+> The prior 110-test build is retained as a separate historical record in
+> [docs/VERIFICATION.md](docs/VERIFICATION.md); the manual checks in
+> [docs/TESTING.md](docs/TESTING.md) are still unexecuted.
 
 ## Scope
 
@@ -69,10 +72,13 @@ and FFmpeg.
 - The saved URL is written with `SharedPreferences.commit()` so the write
   completes before playback starts.
 - API 33+ Back uses `OnBackInvokedCallback`; older APIs use `onBackPressed`.
-  Both call the same handler. Back peels one layer at a time: side panel/menu
-  first, then the channel browser (which overlays the running video), then back
-  to the stream. The URL screen is entered only when no stream is loaded or the
-  user explicitly changes the URL.
+  Both call the same handler. Back peels one layer at a time: Settings,
+  diagnostics, the playback menu and the transport first. With nothing open, a
+  loaded stream asks for Exit/Cancel confirmation; Cancel returns to playback
+  and Exit pauses then closes. Back from the channel browser still returns to
+  the stream it overlays. The URL screen is entered only when no stream is
+  loaded, or when the user explicitly changes the URL. Back never opens the
+  browser from the player, so it cannot cycle player <-> browser.
 
 ## TV playback controls (implemented and built; runtime unverified)
 
@@ -101,10 +107,13 @@ code, font, image or Lua file is imported.
   navigates the list.
 - Back moves one layer at a time: a track category returns to the menu root,
   then closes the menu, then hides the transport or a side panel. With nothing
-  open, Back opens the right-side channel browser over the still-running video;
-  Back from the browser returns to that stream. It does not pause, reload or
-  replace the current stream. The URL screen is used only when no stream is
-  loaded (for example after a failure).
+  open during loaded playback, Back opens an explicit Exit/Cancel confirmation
+  instead of the channel browser; Cancel returns to the stream and Exit pauses
+  playback before closing. The browser is still available from the transport
+  and the playback menu, and Back from the browser returns to that stream
+  without pausing, reloading or replacing it. The URL screen is used only when
+  no stream is loaded (for example after a failure). Because player Back no
+  longer opens the browser, it cannot cycle player <-> browser.
 - Track categories list Off, Auto and the tracks mpv actually reports, mark the
   current value, and show `No tracks reported by this stream` when a category is
   empty. The choice is per stream and is not persisted.
@@ -154,7 +163,7 @@ protocol support, relative URLs, HLS and playlist semantics.
 ## Configurable menu, diagnostics and transport (built; runtime unverified)
 
 This section covers the configurable-menu/diagnostics/seekbar pass included in
-the latest 110-test build. Its behavior is compiled but not runtime verified.
+the current build. Its behavior is compiled but not runtime verified.
 
 - **Configurable playback menu.** Audio, Subtitles, Video, Channels, Stream
   information and Statistics can each be hidden from the playback menu. Each
@@ -170,7 +179,11 @@ the latest 110-test build. Its behavior is compiled but not runtime verified.
   transport overlay. Back closes Settings and returns to where it was opened.
 - **Native Stream information / Statistics.** These are app-side side panels,
   not an mpv OSD or Lua script. They occupy a translucent right-side panel over
-  the running video instead of covering it with a full-screen scrim. They read a
+  the running video instead of covering it with a full-screen scrim. Opening
+  one first closes the playback menu and hides the transport/OSC, so the menu's
+  full-screen scrim and the transport cannot darken or cover the panel. The
+  browser and diagnostics share the same translucent side-panel background.
+  They read a
   fixed whitelist of scalar mpv properties: codecs, resolution, pixel format,
   frame rates, `hwdec-current`, sample rate/channel count, and live counters
   such as A/V sync, frame drops, cache duration/speed and bitrates. Stream
@@ -188,9 +201,11 @@ the latest 110-test build. Its behavior is compiled but not runtime verified.
   `B/s`/`KiB/s`/`MiB/s`. Cache read is the mpv demuxer cache estimate, **not**
   a measured network-throughput benchmark. The transport row is populated from
   the live mpv values while visible.
-- **Transport polish.** Transport buttons are icon-only vector buttons with
-  accessible content descriptions, and the progress indicator becomes a
-  focusable `SeekBar`. A focused seekbar treats D-pad Left/Right as fixed
+- **Transport polish.** Transport buttons are fixed 52 dp square icon-only
+  vector buttons with accessible content descriptions, rather than
+  weight-stretched cells; the shared style keeps a 48 dp minimum focus target
+  and 12 dp padding. The progress indicator becomes a focusable `SeekBar`. A
+  focused seekbar treats D-pad Left/Right as fixed
   -10 s/+10 s seeks; touch seeking maps the drag position to the duration. Down
   from the focused timeline moves focus to the play/pause button row; Down from
   a focused transport button hides the transport, and Up from any button returns
@@ -205,16 +220,17 @@ the latest 110-test build. Its behavior is compiled but not runtime verified.
   hidden is kept pending and shown on the current screen instead of the hidden
   player. A Settings write that fails reverts the toggle and shows a Toast.
 
-The latest build ran **110 unit tests, 0 failed**, adding pure JVM coverage for
-the grouping parser/matcher/layout, browser rows, compact stats, component
-versions and picture settings to the earlier menu/diagnostics/seekbar suites.
-The historical 61-test build remains recorded separately in
-[docs/VERIFICATION.md](docs/VERIFICATION.md). Manual runtime checks for all of
-the above remain unexecuted; see [docs/TESTING.md](docs/TESTING.md).
+The latest build ran **115 unit tests, 0 failed**, adding pure JVM coverage for
+Back routing to the earlier grouping parser/matcher/layout, browser rows, compact
+stats, component versions, picture settings, menu/diagnostics/seekbar and
+transport suites. The prior 110-test build and the historical 61-test build
+remain recorded separately in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+Manual runtime checks for all of the above remain unexecuted; see
+[docs/TESTING.md](docs/TESTING.md).
 
 ## Picture settings and component versions (implemented and built; runtime unverified)
 
-Both areas are wired into the activity and are included in the latest 110-test
+Both areas are wired into the activity and are included in the latest 115-test
 build. They have not been exercised on a device.
 
 - **Aspect.** `Auto` writes mpv `video-aspect-override=no`, preserving mpv's
@@ -349,15 +365,16 @@ adb shell getprop ro.product.cpu.abilist
 
 The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `armeabi-v7a,armeabi`, so its installable artifact is
-`app-armeabi-v7a-debug.apk`. The latest 110-test artifact was installed with
-`adb install -r` (data preserved) and launched to the foreground there; no
-remote or player-control test was run. The earlier 61-test deployment remains
-historical. Installing the wrong APK is not gracefully handled by Android: it can
-fail with `INSTALL_FAILED_NO_MATCHING_ABIS`.
+`app-armeabi-v7a-debug.apk`. The current 115-test artifact was installed with
+`adb install -r` (data preserved; `firstInstallTime` unchanged) and launched to
+the foreground there; the installed base APK hash matched the built artifact, and
+no remote or player-control test was run. The prior 110-test and earlier 61-test
+deployments are historical. Installing the wrong APK is not gracefully handled
+by Android: it can fail with `INSTALL_FAILED_NO_MATCHING_ABIS`.
 
 Convenience copies in the repository root use unambiguous names:
 `mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. They are
-from an earlier split build, not from the latest 110-test build, and were not
+from an earlier split build, not from the latest build, and were not
 overwritten. Use the files under `app/build/outputs/apk/debug/` only after
 matching their identity to the recorded latest build. The older
 `mpv-droid-debug.apk` in the root is the **historical universal** all-four-ABI
@@ -397,12 +414,12 @@ The JVM unit tests cover the pure helpers (`CaPem`, `ChannelLabels`,
 `UrlValidator`, the `PlaybackControls` models for center-press timing, track
 lists and time formatting, plus `ContextMenuFeatures` and
 `PlaybackDiagnostics`), and the latest build adds pure tests for the grouping
-parser/matcher/layout, browser rows, compact stats, component-version safety and
-picture settings/store. They do **not** load the Android `libmpv` library,
-exercise the UI, or prove long-press, focus, grouping, diagnostics, picture or
-track behavior on a device. The latest build ran 110 tests (0 failed); the
-historical 61-test result is recorded separately. The fixture tests and server
-do not require ffmpeg.
+parser/matcher/layout, browser rows, compact stats, component-version safety,
+picture settings/store and Back routing. They do **not** load the Android
+`libmpv` library, exercise the UI, or prove long-press, focus, grouping,
+diagnostics, picture or track behavior on a device. The latest build ran 115
+tests (0 failed); the prior 110-test and historical 61-test results are recorded
+separately. The fixture tests and server do not require ffmpeg.
 
 The emulator path requires KVM and an actually listed Android TV x86_64 system
 image; do not assume an API 37 TV image exists. This environment has no emulator

@@ -1,12 +1,15 @@
 # Architecture
 
-> Status: implemented and built; runtime unverified. The latest debug build
-> (grouped channel browser, right-side overlays, compact stats, picture settings,
-> component versions and icon-only transport) reported `BUILD SUCCESSFUL` with
-> 110 tests, 0 failed and clean lint; see [VERIFICATION.md](VERIFICATION.md).
-> **That build has not been installed or launched on a device.** The earlier
-> 61-test install/foreground launch is historical and does not cover it. None of
-> the behavior described here is a runtime claim.
+> Status: implemented, built, installed and launched; runtime unverified. The
+> latest four-fix debug build (Back exit confirmation, overlay cleanup, shared
+> translucent side panels and 52 dp transport buttons) reported
+> `BUILD SUCCESSFUL` with 115 tests, 0 failed and clean lint; see
+> [VERIFICATION.md](VERIFICATION.md). Its `armeabi-v7a` artifact is installed
+> with `adb install -r` (data preserved) and launched to the foreground on the
+> identified Chromecast, with the installed base APK hash matching the built
+> artifact. The prior 110-test install/foreground launch and the earlier 61-test
+> install are historical and do not cover it. None of the behavior described
+> here is a runtime claim.
 
 ## Shape
 
@@ -153,10 +156,13 @@ Key handling while the player screen is shown is implemented in
   the menu is open, because that menu needs vertical D-pad navigation.
 - **Back:** close one layer at a time. A track category returns to the menu
   root; the root menu, a side panel, or the channel browser closes next; then
-  the transport hides. With nothing open, Back opens the right-side channel
-  browser over the still-running video, and Back from the browser returns to
-  that stream without pausing, reloading or replacing it. The URL screen applies
-  only when no stream is loaded.
+  the transport hides. With nothing open during loaded playback, Back shows an
+  explicit Exit/Cancel confirmation: Cancel returns to the running stream and
+  Exit pauses playback before finishing. Back from the browser returns to the
+  stream it overlays without pausing, reloading or replacing it. The URL screen
+  applies only when no stream is loaded. Player Back never opens the browser, so
+  the old player <-> browser loop cannot occur; the browser stays reachable from
+  the transport and the playback menu.
 
 The menu is stream-scoped. Audio, Subtitle and Video categories list Off, Auto
 and the tracks mpv actually reports, mark the current value, and show a
@@ -175,13 +181,14 @@ focused timeline is the exception: it moves focus to the play/pause row.
 
 Focus and Back are part of the same implementation: the track menu and transport
 keep focus visible and reachable, Back closes one layer at a time, and the
-existing list/URL Back path applies only after all overlays are closed. This
+existing player exit/URL Back path applies only after all overlays are closed.
+A loaded player Back asks Exit/Cancel rather than opening the browser. This
 behavior is implemented in source but has not been verified at runtime.
 
 ### Configurable playback-menu visibility (implemented; not runtime verified)
 
 The app uses a user-selectable subset of playback-menu entries. This is included
-in the latest 110-test build; it is implemented and compiled, but not runtime
+in the current 115-test build; it is implemented and compiled, but not runtime
 verified.
 
 - `core/ContextMenuFeatures.kt` defines `ContextMenuFeature` with the stable
@@ -203,7 +210,9 @@ verified.
   panel so Back can restore the same layer.
 - Back order across the new layers is Settings, then Diagnostics, then the
   existing context-menu category/root and transport handling, and only then the
-  player -> channel list (or URL) -> URL -> exit flow.
+  player exit confirmation (loaded stream) or URL screen (no stream). Back from
+  the browser returns to the player. A player Back never enters the browser, so
+  the previous player -> list -> player cycle is not expressible.
 
 ### Native stream information and statistics (implemented; not runtime verified)
 
@@ -212,6 +221,12 @@ verified.
 `MPVLib` getters. `MpvController.readDiagnostics()` reads on demand only; it
 starts no observation and holds no subscription. The UI calls it while the
 Stream information or Statistics window is visible.
+
+Opening either panel first closes the playback menu and hides the transport/OSC.
+`showDiagnostics` drops the menu's full-screen scrim, so it cannot darken the
+panel or the video, and removes the transport so it cannot cover the panel. The
+browser and diagnostics use the same translucent `overlay_panel_background`
+right-side surface.
 
 Privacy and safety invariants are part of the implementation:
 
@@ -242,14 +257,16 @@ Privacy and safety invariants are part of the implementation:
   verification.
 - `PlaybackDiagnosticsTest` (13 tests) exercises the whitelist, omission of
   missing/invalid values and rejection of unsafe text, and is part of the
-  latest 110-test build.
+  current 115-test build.
 
 ### Transport polish (implemented; not runtime verified)
 
 The second-pass transport replaces the read-only progress bar with a focusable
 `SeekBar` and adds a Settings button plus local vector icons for play/pause,
--10 s, +10 s, Tracks, Channels and Settings. The visual direction is inspired by
-mpv-osc-modern, but no mpv-osc-modern Lua, font, image or other asset is
+-10 s, +10 s, Tracks, Channels and Settings. The six icon buttons are fixed
+52 dp squares rather than weight-stretched cells; the shared style keeps a
+48 dp minimum focus target and 12 dp padding. The visual direction is inspired
+by mpv-osc-modern, but no mpv-osc-modern Lua, font, image or other asset is
 imported; the icons are app vector drawables and add no dependency.
 
 - Seekbar: progress is a fraction of the known duration over a 0-1000 range.
@@ -268,16 +285,17 @@ imported; the icons are app vector drawables and add no dependency.
   exception to "Down hides the transport". Horizontal focus between the first
   and last buttons wraps, so D-pad focus is not trapped at an edge. Short OK
   still activates only the focused transport button.
-- Accessibility: transport buttons are icon-only vector buttons. Each sets a
-  text `contentDescription`, including a play/pause description that changes
-  with state, and the seekbar exposes a position/seek description. A remote or
-  TalkBack user therefore does not depend on the glyph. This is implemented but
-  has not been verified on a TV or with TalkBack.
+- Accessibility: transport buttons are fixed 52 dp icon-only vector buttons
+  with `minWidth`/`minHeight` cleared so the system does not stretch them. Each
+  sets a text `contentDescription`, including a play/pause description that
+  changes with state, and the seekbar exposes a position/seek description. A
+  remote or TalkBack user therefore does not depend on the glyph. This is
+  implemented but has not been verified on a TV or with TalkBack.
 
 ### Compact stats, picture settings and component versions (built; runtime unverified)
 
-These are app-side models and stores wired into the activity in the latest
-110-test build. They have not been exercised on a device.
+These are app-side models and stores wired into the activity in the current
+115-test build. They have not been exercised on a device.
 
 - **Compact stats.** A two-line transport readout shows resolution, video
   bitrate, audio bitrate and mpv cache read rate from exactly `width`, `height`,
@@ -418,9 +436,11 @@ The app is designed for a D-pad, not touch:
   center selects; the video continues underneath. In the player, Up/Down show
   and hide the transport overlay, short OK toggles pause, and long OK opens the
   track menu as described above.
-- Back closes the topmost overlay, side panel or menu first. With nothing open,
-  Back opens the channel browser over the running stream, and Back from the
-  browser returns to that stream. The URL screen applies only when no stream is
+- Back closes the topmost overlay, side panel or menu first. With nothing open
+  during loaded playback, Back shows the Exit/Cancel confirmation; Cancel
+  returns to the stream and Exit pauses then closes. Back from the browser
+  returns to that stream; the browser is opened from the transport or playback
+  menu, not by player Back. The URL screen applies only when no stream is
   loaded; Back there exits.
 - An error state exposes a focusable retry action, and a stream with no
   selectable tracks shows a clear state rather than a broken menu.
@@ -440,9 +460,10 @@ remote/Chromecast after the app is built. See [TESTING.md](TESTING.md).
 - The supplemental group GET is attempted for any validated HTTP(S) source even
   when mpv ultimately treats it as a direct/non-playlist stream. It is bounded
   (5 MiB, five redirects) and never blocks playback.
-- The browser is available after a stream has loaded. If the player has no
-  loaded stream after a failure, Back opens the URL screen rather than the
-  browser.
+- The browser is available after a stream has loaded, from the transport and the
+  playback menu. Player Back no longer opens it; a loaded player Back asks for
+  Exit/Cancel instead. If the player has no loaded stream after a failure, Back
+  opens the URL screen rather than the browser.
 
 ## Failure modes
 

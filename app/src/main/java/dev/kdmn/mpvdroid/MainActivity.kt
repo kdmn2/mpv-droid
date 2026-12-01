@@ -3,6 +3,7 @@ package dev.kdmn.mpvdroid
 import android.animation.AnimatorInflater
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.os.Build
@@ -34,6 +35,8 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.jdtech.mpv.MPVLib
+import dev.kdmn.mpvdroid.core.BackRouting
+import dev.kdmn.mpvdroid.core.BrowserBackDestination
 import dev.kdmn.mpvdroid.core.CenterPressTracker
 import dev.kdmn.mpvdroid.core.ChannelBrowserRow
 import dev.kdmn.mpvdroid.core.ChannelBrowserRowMapper
@@ -46,6 +49,7 @@ import dev.kdmn.mpvdroid.core.PictureAspect
 import dev.kdmn.mpvdroid.core.PictureScale
 import dev.kdmn.mpvdroid.core.PictureSettings
 import dev.kdmn.mpvdroid.core.PictureZoom
+import dev.kdmn.mpvdroid.core.PlayerBackDestination
 import dev.kdmn.mpvdroid.core.PlaylistGroupMatcher
 import dev.kdmn.mpvdroid.core.PlaylistGroupMetadata
 import dev.kdmn.mpvdroid.core.TimeFormat
@@ -151,6 +155,7 @@ class MainActivity : Activity(), MpvController.Listener {
     // latest terminal state pending instead of showing it on a hidden screen.
     private var pendingFailureMessage: Int? = null
     private var pendingEnded = false
+    private var exitDialog: AlertDialog? = null
 
     private var lastDurationSeconds: Double? = null
     private var lastPositionSeconds: Double? = null
@@ -448,6 +453,8 @@ class MainActivity : Activity(), MpvController.Listener {
 
     override fun onDestroy() {
         destroyed = true
+        exitDialog?.dismiss()
+        exitDialog = null
         uiHandler.removeCallbacksAndMessages(null)
         unregisterBackCallback()
         cancelGroupLoad()
@@ -467,6 +474,10 @@ class MainActivity : Activity(), MpvController.Listener {
 
     /** Single Back behaviour for both the API 33+ dispatcher and older APIs. */
     private fun handleBack() {
+        if (exitDialog?.isShowing == true) {
+            exitDialog?.dismiss()
+            return
+        }
         if (settingsOverlay.visibility == View.VISIBLE) {
             dismissSettings()
             return
@@ -491,23 +502,60 @@ class MainActivity : Activity(), MpvController.Listener {
         }
 
         when (screen) {
-            // Open the browser over the still-running video. Only a player
-            // with no loaded stream (for example after a failure) falls back
-            // to the URL screen.
-            Screen.PLAYER -> {
-                if (streamLoaded) openBrowser() else showScreen(Screen.URL)
+            // A loaded stream leaves through an explicit confirmation rather
+            // than opening the browser, so Back can never loop PLAYER/LIST.
+            // Only a player with no loaded stream falls back to the URL screen.
+            Screen.PLAYER -> when (BackRouting.fromPlayer(streamLoaded)) {
+                PlayerBackDestination.CONFIRM_EXIT -> showExitConfirmation()
+                PlayerBackDestination.URL_SCREEN -> showScreen(Screen.URL)
             }
             // Back from the browser returns to the stream it was overlaying;
-            // it never pauses or reopens the URL when a stream is loaded.
-            Screen.LIST -> {
-                if (streamLoaded) {
-                    showScreen(Screen.PLAYER)
-                } else {
-                    showScreen(Screen.URL)
-                }
+            // it never pauses, reopens the URL or quits the app.
+            Screen.LIST -> when (BackRouting.fromBrowser(streamLoaded)) {
+                BrowserBackDestination.PLAYER -> showScreen(Screen.PLAYER)
+                BrowserBackDestination.URL_SCREEN -> showScreen(Screen.URL)
             }
             Screen.URL -> finish()
         }
+    }
+
+    /**
+     * Explicit exit path from normal playback. Back never destroys the session
+     * silently: it offers Exit/Cancel, and only Exit pauses and finishes.
+     */
+    private fun showExitConfirmation() {
+        if (destroyed || exitDialog != null) return
+        cancelCenterPress()
+        hideKeyboard()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.exit_title)
+            .setMessage(R.string.exit_message)
+            .setPositiveButton(R.string.exit_confirm) { _, _ ->
+                exitDialog = null
+                exitPlayer()
+            }
+            .setNegativeButton(R.string.exit_cancel, null)
+            .setOnCancelListener {
+                exitDialog = null
+                if (!destroyed && !isFinishing) requestTopmostFocus()
+            }
+            .create()
+        dialog.setOnDismissListener {
+            if (exitDialog === dialog) {
+                exitDialog = null
+                if (!destroyed && !isFinishing) requestTopmostFocus()
+            }
+        }
+        exitDialog = dialog
+        dialog.show()
+    }
+
+    private fun exitPlayer() {
+        if (destroyed) return
+        // Pause before finishing: onStop intentionally skips the lifecycle
+        // pause for a finishing activity, and no audio may outlive the UI.
+        controller?.pause()
+        finish()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1719,6 +1767,16 @@ class MainActivity : Activity(), MpvController.Listener {
         if (destroyed || screen != Screen.PLAYER) return
         if (playerOverlay.visibility == View.VISIBLE) return
         if (settingsOverlay.visibility == View.VISIBLE) return
+
+        // A side panel is the only player layer that may remain over the video.
+        // Drop the menu's full-screen scrim and the OSC first, so they neither
+        // darken the panel nor obscure the picture behind it.
+        if (contextOverlay.visibility == View.VISIBLE) hideContextMenu()
+        if (transportOverlay.visibility == View.VISIBLE) {
+            stopTransportTicker()
+            transportOverlay.visibility = View.GONE
+        }
+        cancelCenterPress()
 
         diagnosticsMode = mode
         diagnosticsTitle.setText(

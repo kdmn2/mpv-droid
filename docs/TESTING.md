@@ -1,30 +1,37 @@
 # Testing and manual checklist
 
 > **Implemented, built, installed and launched; runtime unverified.** The latest
-> build passed `BUILD SUCCESSFUL` with **110 unit tests, 0 failed, 0 skipped and
-> lint 0 issues** on 2026-12-01; see [VERIFICATION.md](VERIFICATION.md). Its
-> `armeabi-v7a` artifact is 25,900,513 bytes with SHA-256
-> `b856232835743d0947a7af5c262323c3810c15190b57512e7ce0c9aa67b5dcb3`. It was
-> installed with `adb install -r` (data preserved) and launched to the
-> foreground on the 32-bit-only Chromecast (`sabrina`, Android 14/API 34). **No
-> playback, menu, settings, seekbar, track, grouping, overlay, picture, version
-> or remote check has been run**, and no logs, screenshots or preference files
-> were read. Leave the manual result fields blank until a check is actually
-> executed. Do not record fixture-server results as Android tests.
+> four-fix build passed `BUILD SUCCESSFUL` with **115 unit tests, 0 failed, 0
+> skipped and lint 0 issues** on 2026-12-01; see
+> [VERIFICATION.md](VERIFICATION.md). Its current `armeabi-v7a` artifact is
+> 25,971,728 bytes with SHA-256
+> `a2bd0b2d92b05d8d86d1cbd1d34374c8c5f67e37869e80d826d3f0e4c0c60dcc`. It was
+> installed with `adb install -r` (data preserved; `firstInstallTime` unchanged)
+> and launched to the foreground on the Chromecast, and the installed base APK
+> hash matched the built artifact. The prior 110-test install/launch is
+> historical. **No playback, menu, settings, seekbar, track, grouping, overlay,
+> picture, version, exit-confirmation or remote check has been run**, and no
+> logs, screenshots or preference files were read. Leave the manual result fields
+> blank until a check is actually executed. Do not record fixture-server results
+> as Android tests.
 
 The player overlay, configurable menu, native diagnostics, seekbar transport,
 grouped browser, compact stats, picture settings and version list are all
-compiled in the latest build; mpv and its configuration remain unchanged. None
-of them has been observed on a device. The pure-helper JVM tests run on the host
-and do not verify focus, long-press timing, track switching, grouping,
-diagnostics, picture settings or device playback.
+compiled in the current build; mpv and its configuration remain unchanged. The
+new Back exit confirmation, overlay cleanup and 52 dp transport buttons are also
+compiled but unobserved. None of this has been observed on a device. The
+pure-helper JVM tests run on the host and do not verify focus, long-press timing,
+track switching, grouping, diagnostics, picture settings, Back routing or device
+playback.
 
-The checks in T14-T23 cover menu/group settings, Settings entry points, Stream
-information/Statistics, the focusable seekbar, lifecycle/focus restore, channel
-grouping and browser overlays, compact stats, picture settings and component
-versions. They are **all unexecuted**. The recorded 61-test build included 13
-diagnostics tests and 6 settings tests; the current tree adds further pure tests
-that have not been run, and no runtime claim is made for either.
+The checks in T5 and T11-T23 cover menu/group settings, Settings entry points,
+Stream information/Statistics, the focusable seekbar, lifecycle/focus restore,
+channel grouping and browser overlays, compact stats, picture settings, component
+versions, Back exit confirmation and icon-button sizing. They are **all
+unexecuted**. The recorded 61-test build included 13 diagnostics tests and 6
+settings tests; the prior 110-test build and the current 115-test tree add
+further pure tests, including 5 Back-routing tests, that have not been run, and
+no runtime claim is made for any of them.
 
 ## Linux test paths and host checks
 
@@ -46,25 +53,28 @@ Toolchain paths and SDK/JDK setup are in [BUILD.md](BUILD.md). The unit tests
 cover only pure JVM helpers; they do not load Android `libmpv` or prove playback.
 
 **No runtime instruction in this document was executed for this checkout.** A
-paired device is reachable and the feature APK has been installed and launched
-to the foreground on it, but no remote or control check was run, no emulator
-package or system image was installed, and KVM is not usable by the current
-user. Treat all runtime results below as blank until a check is actually run.
+paired device is reachable and the current 115-test APK was installed with
+`adb install -r` (data preserved) and launched to the foreground on it, but no
+remote or control check was run, no emulator package or system image was
+installed, and KVM is not usable by the current user. Treat all runtime results
+below as blank until a check is actually run.
 
 The user-facing behaviors that must be checked are:
 
 1. URL persistence across process death/restart, including a URL with a token.
 2. Native playlist/channel handling for M3U and HLS, with relative references.
-3. TV remote focus, D-pad navigation, Back, and retry.
+3. TV remote focus, D-pad navigation, player Back Exit/Cancel confirmation,
+   browser Back to the running stream, and retry.
 4. Representative playback and error/retry against local fixtures.
 5. Player transport overlay, long-press context menu, track selection,
-   seekability handling and Back layering.
+   seekability handling and Back layering before the exit confirmation.
 6. Playback-menu visibility toggles: persistence, hide-all recovery, Settings
    reachable from the URL screen, menu and transport.
 7. Stream information / Statistics: safe missing values, no URL/metadata leak,
-   and ticker cancellation when the window closes.
-8. Seekbar D-pad/keyboard focus and large-TV accessibility of icon-only
-   transport controls.
+   no stacked menu/OSC scrim over the panel, and ticker cancellation when the
+   window closes.
+8. Seekbar D-pad/keyboard focus and large-TV accessibility of fixed 52 dp
+   icon-only transport controls.
 9. Channel group mapping: `group-title`/`#EXTGRP`, exact and duplicate-URL
    matching, reorder stability, fallback to `Ungrouped`, HLS ignored.
 10. Group visibility: show/hide persistence, ungrouped toggle, hide-all
@@ -391,10 +401,14 @@ Audio/Subtitles/Video/Channels menu without pausing, Up shows the transport and
 Down hides it (while not inside the menu). Verify the actual key timing and
 layering at runtime rather than treating this as tested.
 
-Expected Back path from the source is: player -> channel list when channels
-exist (otherwise URL), list -> URL, URL -> exit. Confirm the actual screen
-transitions on the device. Repeat with `/playlists/relative-crlf.m3u` and
-`/playlists/hls-master.m3u8`, then open `/media/index.m3u8` directly for T3.
+Expected Back path from the source is: overlay/menu first. With nothing open, a
+loaded player asks Exit/Cancel instead of opening the channel browser; Cancel
+returns to the stream and Exit pauses then closes. Back from the channel browser
+returns to the running stream, and the URL screen applies only when no stream is
+loaded (Back there exits). Confirm the actual screen transitions on the device;
+repeated player Back never reopens the browser. Repeat with
+`/playlists/relative-crlf.m3u` and `/playlists/hls-master.m3u8`, then open
+`/media/index.m3u8` directly for T3.
 
 ### 3. Offline, 404, stall and retry
 
@@ -547,8 +561,11 @@ Steps:
 1. Move focus through the URL field, list and play/retry controls with up/down.
 2. Confirm focus is visible and does not get trapped.
 3. Select a channel with center.
-4. Press Back during playback; confirm the expected return behavior.
-5. Press Back from the list screen; confirm the expected screen/exit behavior.
+4. Press Back during playback; confirm the Exit/Cancel confirmation appears,
+   Cancel returns to the stream, and only Exit pauses and closes the app.
+5. Open the channel browser from the transport or playback menu, then press
+   Back; confirm it returns to the running stream rather than exiting or
+   reopening the URL.
 6. Trigger an error (see T6), focus the retry control, press center, and confirm
    retry is actually invoked.
 7. In the player, short-press OK and confirm pause/play toggles only once.
@@ -562,10 +579,10 @@ Expected: D-pad navigation works, Back is handled without crashing, retry is
 focusable and actionable. The source registers an API 33+ `OnBackInvokedCallback`
 (targetSdk 37) with a legacy `onBackPressed` fallback, but this has not been
 runtime tested. The player controls are covered in detail by T11-T13. The
-source-level Back path is overlay/menu first, then player -> channel list when
-channels exist (otherwise URL), list -> URL, and URL -> exit; verify those
-transitions on the device. A keyboard or emulator D-pad is not a substitute for
-the final TV remote check.
+source-level Back path is overlay/menu first, then a loaded player asks
+Exit/Cancel (otherwise URL), the browser returns to the running stream, and the
+URL screen exits; verify those transitions on the device. A keyboard or emulator
+D-pad is not a substitute for the final TV remote check.
 
 Result: `__________`
 
@@ -681,7 +698,8 @@ focused checks for the overlay; none has been run.
    next menu item instead of hiding the menu.
 6. While the menu or transport is open, press Back. Confirm a category Back
    returns to the menu root, a root Back closes the menu, and a transport Back
-   hides the transport before the existing player/list/URL flow.
+   hides the transport before the loaded-player Exit/Cancel confirmation (or
+   the URL screen when no stream is loaded).
 7. On an unseekable stream, or one with no known duration, confirm -10 s/+10 s
    are disabled rather than issuing a seek. Do not assume the stream is live
    merely because duration is unknown.
@@ -739,10 +757,16 @@ Result: `__________`
    and does not mislabel the stream as live.
 5. Confirm no mpv OSC or Lua script is visible or loaded. The overlay must be
    the app's own UI; mpv configuration/scripts remain disabled.
+6. Open Stream information or Statistics from the playback menu. Confirm the
+   menu closes and the transport/OSC hides before the panel appears, no
+   full-screen menu scrim remains over the panel, and the panel uses the same
+   translucent right-side background as the channel browser. Press Back and
+   confirm only the panel closes.
 
 Expected: overlay state follows the current stream and error state, focus
-remains usable, Back is layered, and the UI does not expose an mpv-osc-modern
-asset or script. None of this has been runtime verified.
+remains usable, Back is layered, diagnostics do not open under a lingering scrim
+or transport, and the UI does not expose an mpv-osc-modern asset or script. None
+of this has been runtime verified.
 
 Result: `__________`
 
@@ -917,7 +941,7 @@ must remain mpv's.
 
 Expected: metadata-only grouping, exact/duplicate matching, stable playlist
 indices, `Ungrouped` fallback, and persistent show/hide with hide-all recovery.
-Unexecuted; the latest build is installed but this behavior is not runtime tested.
+Unexecuted; the current build is installed but this behavior is not runtime tested.
 
 Result: `__________`
 
@@ -934,9 +958,13 @@ Result: `__________`
    `playlist-pos`; the video resumes normally.
 5. Repeat with a failure/empty stream to confirm the browser does not cover the
    error/retry state incorrectly and Back still peels one layer.
+6. Close the browser, then press Back from the player. Confirm the Exit/Cancel
+   confirmation appears and the browser does not reopen, so repeated Back cannot
+   cycle between player and browser.
 
 Expected: the browser overlays playback, Back returns to the running stream,
-and opening or closing it never interrupts audio. Unexecuted.
+opening or closing it never interrupts audio, and player Back never reopens the
+browser. Unexecuted.
 
 Result: `__________`
 
@@ -1013,15 +1041,15 @@ None of these are runtime/device tests.
 | `bash -n scripts/generate_test_media.sh` | Passed |
 | ShellCheck on the shell script | Not run: `shellcheck` is not installed |
 | ffmpeg media generation | Not run: `ffmpeg` is not installed in this environment |
-| App build (latest) | Passed: `BUILD SUCCESSFUL` 2026-12-01 with `--rerun-tasks`; 52 tasks executed; see [VERIFICATION.md](VERIFICATION.md) |
-| App unit tests (latest) | Passed: 110 tests, 0 failed, 0 skipped |
+| App build (latest) | Passed: `BUILD SUCCESSFUL` 2026-12-01 with `--no-daemon`; independent forced unit-test/lint rerun; see [VERIFICATION.md](VERIFICATION.md) |
+| App unit tests (latest) | Passed: 115 tests, 0 failed, 0 skipped |
 | App lint (latest) | Passed: 0 issues (0 errors, 0 warnings) |
-| Latest `armeabi-v7a` APK | 25,900,513 bytes; SHA-256 `b856232835743d0947a7af5c262323c3810c15190b57512e7ce0c9aa67b5dcb3` |
-| Independent APK comparison | 52 decompressed entries identical to the interim artifact; only ZIP order/alignment differs |
-| Earlier builds | Historical: 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
+| Latest `armeabi-v7a` APK | 25,971,728 bytes; SHA-256 `a2bd0b2d92b05d8d86d1cbd1d34374c8c5f67e37869e80d826d3f0e4c0c60dcc` |
+| Installed APK identity | On-device base APK SHA-256 matched the built `armeabi-v7a` artifact |
+| Earlier builds | Historical: 110-test grouped/picture/version/stats, 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
 | APK packaging | Prior split build passed: three per-ABI splits, one ABI and 10 `.so` each, `zipalign -c -P16`; packaging was not re-run for the latest build |
-| Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only |
-| Physical device / emulator | Partial: the latest `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, `lastUpdateTime` advanced) and launched to foreground (PID 24892); no playback/settings/seekbar/track/grouping/picture/version/remote test and no logs or screenshots. Emulator not run: KVM inaccessible |
+| Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only, serial `192.168.64.47:45047` |
+| Physical device / emulator | Partial: the latest `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; no playback/settings/seekbar/track/grouping/picture/version/exit/remote test and no logs or screenshots. Emulator not run: KVM inaccessible |
 
 ## Reporting failures
 

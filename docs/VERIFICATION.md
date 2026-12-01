@@ -127,12 +127,50 @@ for this feature build, so the earlier packaging results are not claimed again
 here. The convenience APKs in the repository root are from the earlier split
 build, do not match these hashes, and were not overwritten.
 
-### Latest grouped/picture/version/stats build (latest, 2026-12-01)
+### Latest four-fix build (latest, 2026-12-01)
+
+This record covers the four-fix build: Back exit confirmation, overlay cleanup
+before diagnostics, shared translucent side panels and fixed 52 dp transport
+buttons. It supersedes the 110-test grouped/picture/version/stats build below,
+which is retained as history.
+
+Command (from the repository root, with the user-local toolchain sourced):
+
+```bash
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+```
+
+Result: `BUILD SUCCESSFUL`.
+
+- Unit tests: **115 passed, 0 failed, 0 skipped**.
+- Lint: **0 issues** (0 errors, 0 warnings).
+- Artifact: `app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk`,
+  **25,971,728 bytes**, SHA-256
+  `a2bd0b2d92b05d8d86d1cbd1d34374c8c5f67e37869e80d826d3f0e4c0c60dcc`.
+
+An independent verification forced fresh execution of the unit-test and lint
+tasks; it reported **115 tests passed, 0 failed, 0 skipped** and **lint 0
+issues**.
+
+Only the `armeabi-v7a` identity was reported for this build. Packaging
+re-checks (`zipalign`/`apksigner`) were not run for this build, so prior
+packaging results are not claimed again.
+
+**Deployment of this latest build succeeded.** `adb install -r` of the
+25,971,728-byte `armeabi-v7a` artifact completed on the Chromecast (`sabrina`,
+Android 14/API 34, `armeabi-v7a`, serial `192.168.64.47:45047`).
+`firstInstallTime` stayed unchanged, so app data was preserved, and the
+installed base APK SHA-256 matched the built artifact. The app was launched to
+the foreground. No UI, visual, menu, control, playback or settings behavior was
+tested, and no logs, screenshots or preference files were read. This is an
+install/foreground-launch and artifact-identity result only, not a feature test.
+
+### Prior grouped/picture/version/stats build (historical, 2026-12-01)
 
 This record covers the completed implementation of the grouped channel browser,
 right-side overlays, compact stats, picture settings, component-version list and
-icon-only transport controls. It supersedes the 61-test menu/diagnostics/seekbar
-build below, which is retained as history.
+icon-only transport controls. It is superseded by the latest 115-test build
+above and is retained as history.
 
 Command (from the repository root, with the user-local toolchain sourced):
 
@@ -158,15 +196,16 @@ Result: `BUILD SUCCESSFUL` in **42s**, **52 tasks executed**, **110 tests, 0
 failed, 0 skipped**, lint **0 issues**. The repackaged APK above differs from the
 interim 25,998,204-byte `e4799ee...` artifact only because ZIP entry order and
 alignment changed: all **52 decompressed entries were verified identical**, so
-there is no source drift. The `b8562328...` identity is authoritative; the
-`e4799ee...` identity is retained only as a superseded interim artifact.
+there is no source drift. The `b8562328...` identity is authoritative for that
+historical build; the `e4799ee...` identity is retained only as a superseded
+interim artifact.
 
 Only the `armeabi-v7a` identity was reported for this build. Packaging
 re-checks (`zipalign`/`apksigner`) were not run for this build, so prior
 packaging results are not claimed again.
 
-**Deployment of this latest build succeeded.** `adb install -r` of the
-25,900,513-byte `armeabi-v7a` artifact completed on the same Chromecast
+**Deployment of that 110-test build succeeded (historical).** `adb install -r` of
+the 25,900,513-byte `armeabi-v7a` artifact completed on the same Chromecast
 (`sabrina`, Android 14/API 34, `armeabi-v7a`). `firstInstallTime` stayed
 unchanged at 20:06:54, `lastUpdateTime` advanced to 21:59:36, and the app was
 launched to the foreground with PID 24892. No UI, control, playback or settings
@@ -180,7 +219,7 @@ This record covers the 61-test configurable playback-menu visibility, native
 Stream information/Statistics windows and focusable-seekbar transport, including
 the focus, lifecycle and error-handling fixes. It is separate from, and does not
 replace, the earlier 42-test feature build above, and it is superseded by the
-latest 110-test build above.
+110-test build and then the current 115-test build above.
 
 Command (from the repository root, with the user-local toolchain sourced):
 
@@ -214,7 +253,7 @@ app was launched to the foreground on the identified Chromecast (`sabrina`,
 Android 14/API 34, `armeabi-v7a`). No playback, settings, seekbar or track
 runtime action was tested, and no UI logs, screenshots or preference files were
 read. This is an install/foreground-launch result only, not a feature test, and
-it does not cover the latest 110-test build.
+it does not cover the 110-test or current 115-test builds.
 
 #### Superseded interim build (historical)
 
@@ -260,9 +299,12 @@ not evidence that any runtime control works.
 | ffmpeg media generation | Not run: `ffmpeg` is not installed |
 | Earlier TV playback controls feature build | Passed: `BUILD SUCCESSFUL`, 42 tests, 0 failed, lint 0; historical |
 | Prior menu/diagnostics/seekbar build | Passed: `BUILD SUCCESSFUL`, 61 tests, 0 failed, lint no issues; `armeabi-v7a` 25,859,053 bytes; historical |
-| Latest grouped/picture/version/stats build | Passed: `BUILD SUCCESSFUL`, 110 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,900,513 bytes; see above |
-| Independent `--rerun-tasks` verification | Passed: `BUILD SUCCESSFUL` 42s, 52 tasks executed, 110 tests/0 failed/0 skipped, lint 0; all 52 decompressed APK entries identical to the interim artifact |
-| Latest build install/foreground launch | Passed: `adb install -r` of the 25,900,513-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (20:06:54) and `lastUpdateTime` 21:59:36; foreground launch PID 24892. No feature/control exercise. |
+| Latest four-fix build | Passed: `BUILD SUCCESSFUL`, 115 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,971,728 bytes; see above |
+| Latest independent unit/lint verification | Passed: forced fresh execution, 115 tests/0 failed/0 skipped, lint 0 issues |
+| Latest build install/foreground launch | Passed: `adb install -r` of the 25,971,728-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (data preserved); installed base APK SHA-256 matched the built artifact; foreground launch confirmed. No feature/control exercise. |
+| Prior grouped/picture/version/stats build | Passed: `BUILD SUCCESSFUL`, 110 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,900,513 bytes; historical |
+| Prior 110-test independent `--rerun-tasks` verification | Passed: `BUILD SUCCESSFUL` 42s, 52 tasks executed, 110 tests/0 failed/0 skipped, lint 0; all 52 decompressed APK entries identical to the interim artifact; historical |
+| Prior 110-test build install/foreground launch | Passed: `adb install -r` of the 25,900,513-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (20:06:54) and `lastUpdateTime` 21:59:36; foreground launch PID 24892; historical. No feature/control exercise. |
 | Prior 61-test build install/foreground launch | Passed: `adb install -r` of its `armeabi-v7a` APK with data preserved, then foreground launch on the Chromecast; historical. No feature/control exercise. |
 | Earlier Android install/foreground launch | Passed for the earlier 42-test build: `adb install -r` of its `armeabi-v7a` APK and foreground launch, reported by the deployment step; saved preferences preserved. No remote/control exercise. |
 | Emulator | Not run: KVM is not accessible to this user |
@@ -272,17 +314,20 @@ fixtures return 404. Media-dependent playback is **Blocked**, not Failed.
 
 ## Runtime status
 
-No Android player control has been exercised for any build. The latest 110-test
-build was installed and launched to the foreground, as were the historical
-61-test and 42-test APKs. No remote key, overlay, track, grouping, picture,
-version, diagnostics or playback check was run, and no logs, screenshots or
-preference files were read. The following are **unverified** for the latest
-build:
+No Android player control has been exercised for any build. The latest 115-test
+build was installed and launched to the foreground, as were the prior 110-test
+and historical 61-test and 42-test APKs. No remote key, overlay, track,
+grouping, picture, version, diagnostics, exit-confirmation or playback check was
+run, and no logs, screenshots or preference files were read. The following are
+**unverified** for the latest build:
 
 - URL persistence across force-stop/process death, including a URL with a token;
 - native playlist/channel loading from M3U/HLS, including relative references;
 - TV remote focus, D-pad navigation, Back handling and retry;
+- player Back Exit/Cancel confirmation, Cancel/Exit behavior, and browser Back
+  returning to the stream without a player <-> browser loop;
 - the transport overlay, long-press menu, track selection and Back layering;
+- fixed 52 dp icon-button sizing, focus wrapping and the 48 dp minimum target;
 - the right-side channel browser, uninterrupted playback behind it, and Back
   returning to the stream;
 - supplemental group mapping, duplicate/reorder handling, `Ungrouped` fallback
@@ -290,7 +335,8 @@ build:
 - seekability handling for unseekable or unknown-duration streams;
 - configurable menu visibility persistence and hide-all recovery;
 - Settings entry points and Back layering, including group restore;
-- Stream information/Statistics values, missing-value omission and ticker
+- Stream information/Statistics values, missing-value omission, menu/transport
+  cleanup before the panel, absence of a lingering full-screen scrim, and ticker
   cancellation;
 - compact stats values, units and unavailable markers;
 - picture aspect/scale/zoom apply, persistence and picture-only reset;
