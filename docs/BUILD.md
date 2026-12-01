@@ -125,7 +125,10 @@ Common checks after a successful debug build:
 ```
 
 Do not treat a command in this document as executed. Record the actual result,
-including failures, in the build log or task report.
+including failures, in the build log or task report. These host tasks build and
+test JVM code; they do not run the Android app. For host, emulator and
+adb-device test paths, including the fact that the JVM unit tests do not load
+Android `libmpv`, see [TESTING.md](TESTING.md#linux-test-paths-and-host-checks).
 
 ### Check the packaged ABIs
 
@@ -172,19 +175,28 @@ Do not assume a Chromecast or TV is arm64. A 64-bit CPU may run a 32-bit
 Android userspace, so both ARM ABIs should be packaged and the installed APK
 should match the queried ABI list.
 
-### Emulator is optional and currently blocked here
+### Emulator is optional and blocked in this environment
 
-An x86_64 emulator image is supported by the AAR's native libraries, but:
+An Android TV x86_64 system image is supported by the AAR's native libraries,
+but:
 
 - no emulator run has been attempted in this environment;
+- `sdkmanager --list` on 2026-12-01 listed
+  `system-images/android-36/android-tv/x86_64` (AVD package ID
+  `system-images;android-36;android-tv;x86_64`) but no API 37 Android TV x86_64
+  image, and listed the `emulator` package; neither the emulator nor an image
+  was installed by the documentation worker;
 - `/dev/kvm` is `root:kvm` with mode `660`, and the current user is not in the
   `kvm` group, so hardware acceleration is unavailable;
 - fixing that requires an administrator to change group membership or device
   permissions. Do not use `sudo` for this without explicit approval. Software
   emulation is slow and is not a substitute for device validation.
 
-If a physical device is unavailable, report the KVM blocker rather than
-claiming emulator coverage.
+Image discovery, KVM checks, AVD creation/launch, `adb reverse`/`10.0.2.2`
+fallback and the ABI check are in
+[TESTING.md](TESTING.md#android-tv-emulator-on-linux). Do not guess an API 37
+TV image. If a physical device is unavailable, report the KVM blocker rather
+than claiming emulator coverage.
 
 ## Optional local environment report
 

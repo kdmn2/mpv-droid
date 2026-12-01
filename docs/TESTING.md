@@ -7,6 +7,30 @@
 > fields blank until a check is actually executed. Do not record fixture-server
 > results as Android tests.
 
+## Linux test paths and host checks
+
+`app-debug.apk` is an Android package. It cannot be run by a desktop Linux `mpv`
+and this project has no desktop Linux target. Use the narrowest path that
+answers the question:
+
+| Path | Requires | What it can verify | What it cannot verify |
+|---|---|---|---|
+| Host-only | JDK 21, Android SDK, Gradle wrapper | build, JVM unit tests, lint, APK contents, Python fixtures | Android runtime, UI or `libmpv` playback |
+| Android TV emulator on Linux | host setup + emulator + Android TV x86_64 image + KVM | install/launch, focus/Back, fixture playback on x86_64 | TV/Chromecast codecs, HDR, tuner, remote, performance |
+| `adb`-connected TV/box | host setup + accessible adb device | behavior on that device | other devices or hardware classes |
+
+The exact host-only command block, including
+`./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`, the 11
+Python fixture tests, `bash -n scripts/generate_test_media.sh` and the optional
+ShellCheck step, is in [the README](../README.md#testing-on-a-linux-host).
+Toolchain paths and SDK/JDK setup are in [BUILD.md](BUILD.md). The unit tests
+cover only pure JVM helpers; they do not load Android `libmpv` or prove playback.
+
+**No runtime instruction in this document was executed for this checkout.** No
+adb device was attached, no emulator package or system image was installed, and
+KVM is not usable by the current user. Treat all results below as blank until a
+check is actually run.
+
 The user-facing behaviors that must be checked are:
 
 1. URL persistence across process death/restart, including a URL with a token.
@@ -47,17 +71,45 @@ else
 fi
 ```
 
-### Make localhost reachable from the Android device
+### Make the fixture server reachable from the app
+
+The server defaults to `--host 127.0.0.1 --port 8765`; confirm the current
+defaults with `python3 scripts/fixture_server.py --help`. The port in the app
+URL must match the server.
+
+For an emulator or USB-attached device that supports `adb reverse`:
 
 ```bash
+PORT=8765  # change only if the server was started with another --port
 adb reverse --list
-adb reverse tcp:8765 tcp:8765
+adb reverse "tcp:$PORT" "tcp:$PORT"
 ```
 
-Use `http://127.0.0.1:8765/...` in the app. The generated HLS playlist uses
-relative segment names, so the same origin/port serves the segments. If you
-serve on a different host/port, generate and use the matching URLs; do not
-assume the fixture server's defaults.
+Use `http://127.0.0.1:$PORT/...` in the app. For example, if you start the
+server with `--port 8000`, reverse `tcp:8000` and open
+`http://127.0.0.1:8000/...`; do not leave 8765 in the URL.
+
+If reverse is unsupported or fails, an Android emulator can reach the host
+loopback through its special alias:
+
+```
+http://10.0.2.2:8765/playlists/relative.m3u
+```
+
+`10.0.2.2` is the emulator's alias for the host, not a LAN address. The same
+`--port` rule applies.
+
+For a physical TV over the LAN, expose the server only intentionally:
+
+```bash
+python3 scripts/fixture_server.py --host 0.0.0.0 --port 8765 \
+  --media-dir /tmp/mpv-droid-fixtures/media
+```
+
+Then use `http://<host-lan-ip>:8765/...` on the TV and restrict access with the
+host firewall. The default `127.0.0.1` bind keeps fixtures local. Never put real
+credentials in a fixture URL. The generated HLS playlist uses relative segment
+names, so the same origin/port serves its segments.
 
 ### Endpoint reference
 
@@ -83,6 +135,110 @@ assume the fixture server's defaults.
 All failure fixtures are local. Do not replace them with a real third-party
 playlist or a real credential.
 
+## Android TV emulator on Linux
+
+This path is optional and was **not executed**. It requires user-installed
+emulator and system-image packages plus usable KVM. It does not justify
+installing packages, using `sudo`, or changing system permissions automatically.
+
+### 1. Check KVM before downloading an image
+
+```bash
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+  echo "KVM usable by $(id -un)"
+else
+  echo "KVM blocked for $(id -un)"
+  ls -l /dev/kvm
+  id
+fi
+```
+
+Observed in this environment: `/dev/kvm` is `root:kvm` mode `660` and the
+current user is not in the `kvm` group, so KVM is **blocked**. Do not use
+`sudo` or edit device permissions/group membership automatically; that requires
+explicit administrator approval. If KVM is unavailable, record
+`Blocked: KVM permissions` and use an adb-connected device instead. Software
+emulation is slow and is not a substitute for device validation.
+
+After the emulator package is installed, this additional check is available:
+
+```bash
+"$ANDROID_HOME/emulator/emulator" -accel-check
+```
+
+### 2. Discover an actually available Android TV x86_64 image
+
+Do not guess an API level. On 2026-12-01 this host's `sdkmanager --list`
+contained Android TV x86_64 images only for API 36; it did **not** list an API 37
+Android TV x86_64 image. Query the current listing and select explicitly:
+
+```bash
+IMAGE_PATH="$(sdkmanager --sdk_root="$ANDROID_HOME" --list 2>/dev/null \
+  | grep -o 'system-images/android-[0-9][0-9]*/android-tv/x86_64' \
+  | sort -uV | tail -n1)"
+if [ -z "$IMAGE_PATH" ]; then
+  echo "No Android TV x86_64 image is listed; inspect sdkmanager --list and stop." >&2
+  exit 1
+fi
+IMAGE_ID="$(printf '%s\n' "$IMAGE_PATH" | tr '/' ';')"
+printf 'Selected image path: %s\nAVD package ID: %s\n' "$IMAGE_PATH" "$IMAGE_ID"
+```
+
+The observed image was
+`system-images/android-36/android-tv/x86_64` in the listing format used by this
+`cmdline-tools` version, corresponding to the AVD package ID
+`system-images;android-36;android-tv;x86_64`. This version's `sdkmanager` help
+documents slash-style SDK paths, while `avdmanager -k` still documents the
+semicolon package ID. If your installed tools disagree, use the form printed by
+that tool's own help; do not silently mix them. API 36 is newer than the app's
+`minSdk` 26 and can install a `targetSdk` 37 APK. Re-run the query rather than
+reusing a stale package name.
+
+After reviewing SDK licenses as described in [BUILD.md](BUILD.md), the
+corresponding install command is:
+
+```bash
+# NOT run by the documentation worker.
+sdkmanager --sdk_root="$ANDROID_HOME" "emulator" "$IMAGE_PATH"
+```
+
+The `emulator` package is listed by `sdkmanager --list` but is not installed in
+this environment.
+
+### 3. Create and start the AVD
+
+Use a new AVD name. Do not overwrite an AVD you did not create.
+
+```bash
+API="${IMAGE_ID#system-images;android-}"
+API="${API%%;*}"
+AVD="mpv-droid-tv-api${API}"
+avdmanager create avd -n "$AVD" -k "$IMAGE_ID" -d tv_1080p
+"$ANDROID_HOME/emulator/emulator" -avd "$AVD" -no-snapshot -no-boot-anim
+```
+
+`tv_1080p` is an available device definition (`avdmanager list device` also
+lists `tv_720p` and `tv_4k`). Leave the emulator running and use a second
+terminal:
+
+```bash
+adb wait-for-device
+adb shell getprop sys.boot_completed   # wait until this prints 1
+adb devices -l
+```
+
+### 4. Confirm the emulator ABI, not the host CPU
+
+```bash
+adb shell getprop ro.product.cpu.abi
+adb shell getprop ro.product.cpu.abilist
+```
+
+Expect `x86_64` (or an abilist containing it) on the x86_64 TV image. Do not
+infer the Android ABI from the host CPU. An emulator pass says nothing about
+Chromecast/TV hardware codec, HDR, tuner, remote-control, or performance
+compatibility.
+
 ## Prerequisites for the app checks
 
 Use the values from the current checkout; confirm them against the APK recorded
@@ -91,6 +247,7 @@ in [VERIFICATION.md](VERIFICATION.md):
 ```bash
 # Values from the checkout at the time of writing; confirm if the build changes.
 PKG='dev.kdmn.mpvdroid'
+ACTIVITY='dev.kdmn.mpvdroid/.MainActivity'
 APK='app/build/outputs/apk/debug/app-debug.apk'
 
 adb devices -l
@@ -98,13 +255,127 @@ adb shell getprop ro.product.cpu.abi
 adb shell getprop ro.product.cpu.abilist
 adb shell getprop ro.build.version.sdk
 adb install -r "$APK"
-adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+adb shell am start -n "$ACTIVITY"
 ```
 
+`ACTIVITY` is the exported launcher activity declared in
+`app/src/main/AndroidManifest.xml`; re-check it there if the manifest changes.
 Do not assume the device is `arm64-v8a`. If the device reports only
 `armeabi-v7a`, verify that the 32-bit native libraries are installed. The build
 should package both ARM ABIs; see [BUILD.md](BUILD.md) and
 [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## End-to-end smoke sequence (emulator or adb device)
+
+This compact sequence connects persistence, playlist/keyevent navigation, Back,
+offline/retry and log-privacy checks against the local fixtures. It was **not
+executed**. Record the detailed outcomes in T1-T9.
+
+Use two terminals. Start the fixture server first (media generation is
+optional; see above):
+
+```bash
+# Terminal 1
+python3 scripts/fixture_server.py --port 8765 \
+  --media-dir /tmp/mpv-droid-fixtures/media
+```
+
+```bash
+# Terminal 2
+source "$HOME/.local/opt/android-toolchain/env.sh"
+PKG='dev.kdmn.mpvdroid'
+ACTIVITY='dev.kdmn.mpvdroid/.MainActivity'
+APK='app/build/outputs/apk/debug/app-debug.apk'
+BASE='http://127.0.0.1:8765'   # emulator without adb reverse: http://10.0.2.2:8765
+
+adb devices -l
+adb install -r "$APK"
+adb shell am start -n "$ACTIVITY"
+```
+
+### 1. URL persistence with a fake token
+
+Enter this local fixture URL in the app, replacing nothing in the server path:
+
+```
+http://127.0.0.1:8765/playlists/relative.m3u?token=TEST-TOKEN-123
+```
+
+Use `$BASE` instead if the server is on another port or reached via `10.0.2.2`.
+Select the save/open control. If generated media is unavailable, use
+`/playlists/empty.m3u` for the persistence check instead; playback is then
+`Blocked`, not `Failed`. Confirm the exact URL and fake token are accepted.
+
+```bash
+adb shell am force-stop "$PKG"
+adb shell am start -n "$ACTIVITY"
+```
+
+Confirm the same URL/token is still present. For a debuggable build, the saved
+value can be inspected without guessing the preference filename:
+
+```bash
+adb shell run-as "$PKG" cat shared_prefs/mpv_droid.xml
+```
+
+This demonstrates persistence, not encryption. Never use a real token.
+
+### 2. Playlist navigation and Back
+
+Open `http://127.0.0.1:8765/playlists/relative.m3u` (or `$BASE/...`). With
+generated media present, confirm the two fixture channels appear.
+
+```bash
+adb shell input keyevent 20   # D-pad down
+adb shell input keyevent 19   # D-pad up
+adb shell input keyevent 23   # D-pad center / OK
+adb shell input keyevent 4    # Back
+```
+
+Use 20/19 to move through the channel list, 23 to open the selected channel,
+and 4 to go back. Confirm focus is visible and never trapped. In the player with
+the overlay hidden, the source maps 23 to play/pause and 21/22 to -10/+10 second
+seeks; verify this at runtime rather than treating it as tested.
+
+Expected Back path from the source is: player -> channel list when channels
+exist (otherwise URL), list -> URL, URL -> exit. Confirm the actual screen
+transitions on the device. Repeat with `/playlists/relative-crlf.m3u` and
+`/playlists/hls-master.m3u8`, then open `/media/index.m3u8` directly for T3.
+
+### 3. Offline, 404, stall and retry
+
+Open `http://127.0.0.1:8765/playlists/offline.m3u`, select its channel, and
+confirm an error is surfaced rather than an indefinite hang. The retry control
+is focused automatically when it becomes visible; press 23 to invoke it and
+confirm a new load is attempted.
+
+Repeat with `/playlists/not-found.m3u` (its channel returns HTTP 404),
+`/playlists/malformed.m3u` (malformed playlist), and `/playlists/stall.m3u` (its
+channel stalls for 60 seconds). For a shorter stall, use a temporary copy of the
+playlist with `../stall?seconds=15` as the channel, or open `/stall?seconds=15`
+directly; do not change production code for the fixture. The offline fixture
+points at `127.0.0.1:9` on the device itself, so it remains a failure fixture
+whether the app uses `adb reverse` or `10.0.2.2`.
+
+### 4. Log privacy
+
+Clear logcat, then save/open and play the fake-token URL again:
+
+```bash
+adb logcat -c
+# reproduce the fake-token save/open/playback
+adb logcat -d > /tmp/mpv-droid-logcat.txt
+grep -F 'SECRET_552a8714' /tmp/mpv-droid-logcat.txt
+grep -F 'playlists/relative.m3u' /tmp/mpv-droid-logcat.txt
+adb logcat -d | grep -Ei 'mpv|libmpv'
+```
+
+Expect no app/libmpv line containing the token or source URL. Unrelated system
+lines may mention other URLs; judge only app/libmpv output. Check that native
+mpv messages are not dumped verbosely. Do not attach logs containing tokens.
+
+Fill the T1-T9 result fields only after running the corresponding check. A
+command list in this document is not a result.
 
 ## Manual test checklist
 
@@ -134,7 +405,7 @@ Steps:
    ```
 4. Relaunch:
    ```bash
-   adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+   adb shell am start -n "$PKG/.MainActivity"
    ```
 5. Confirm the URL (including `SECRET_552a8714`) survived and can be selected
    and played again.
@@ -227,8 +498,10 @@ Steps:
 Expected: D-pad navigation works, Back is handled without crashing, retry is
 focusable and actionable. The source registers an API 33+ `OnBackInvokedCallback`
 (targetSdk 37) with a legacy `onBackPressed` fallback, but this has not been
-runtime tested. Verify the actual Back path on the device; a keyboard or
-emulator D-pad is not a substitute for the final TV remote check.
+runtime tested. The source-level Back path is player -> channel list when
+channels exist (otherwise URL), list -> URL, and URL -> exit; verify those
+transitions on the device. A keyboard or emulator D-pad is not a substitute for
+the final TV remote check.
 
 Result: `__________`
 
@@ -311,11 +584,13 @@ Result: `__________`
 
 ### T10 - Optional emulator
 
-An x86_64 emulator image is potentially usable because the AAR packages x86_64
-libraries. It has **not** been tested here. Hardware acceleration is currently
-blocked because `/dev/kvm` is not readable/writable by the current user (the
-user is not in the `kvm` group). Do not use `sudo` to fix this without explicit
-approval. If the emulator cannot start, record `Blocked: KVM permissions`.
+Follow [Android TV emulator on Linux](#android-tv-emulator-on-linux) above.
+Create an AVD from an actually listed Android TV x86_64 image (the observed
+image was API 36; no API 37 TV x86_64 image was listed), boot it, and confirm
+the app installs and launches. KVM is currently blocked for this user; do not
+use `sudo` to change that without explicit approval. If the emulator cannot
+start, record `Blocked: KVM permissions`. An emulator pass does not establish
+real TV/Chromecast codec, HDR, tuner, remote or performance compatibility.
 
 Result: `__________`
 

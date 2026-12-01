@@ -111,6 +111,51 @@ Then use `http://127.0.0.1:8765/playlists/relative.m3u` (playlist) or
 checks, including URL persistence, remote-control behavior, error/retry, and
 empty playlists, are in [docs/TESTING.md](docs/TESTING.md).
 
+## Testing on a Linux host
+
+`app-debug.apk` is an Android package: the host's desktop `mpv` cannot execute
+it, and `assembleDebug` does not produce a Linux executable. Choose one path:
+
+| Path | What it exercises | Limits |
+|---|---|---|
+| Host-only checks | compilation, JVM unit tests, lint, APK packaging, Python fixtures | no Android runtime, UI, or `libmpv` playback |
+| Android TV emulator on Linux | APK install/launch and UI on an x86_64 Android TV image | no real TV/Chromecast codecs, HDR, tuner, or remote |
+| `adb`-connected TV/box | the actual behavior of that device | only that device class |
+
+Host checks use the user-local toolchain in [docs/BUILD.md](docs/BUILD.md)
+(JDK 21, `compileSdk`/`targetSdk` 37, build-tools 37.0.0, Gradle 9.9.3 wrapper):
+
+```bash
+# If this machine's helper exists; otherwise export JAVA_HOME and ANDROID_HOME
+# as described in docs/BUILD.md.
+source "$HOME/.local/opt/android-toolchain/env.sh"
+
+"$JAVA_HOME/bin/java" -version          # expect JDK 21
+./gradlew --version                     # expect the 9.9.3 wrapper
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
+
+python3 scripts/test_fixture_server.py  # 11 fixture tests
+bash -n scripts/generate_test_media.sh
+
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck scripts/generate_test_media.sh
+else
+  echo "ShellCheck not installed; bash -n is the available check"
+fi
+```
+
+The JVM unit tests cover the pure helpers (`CaPem`, `ChannelLabels`,
+`UrlValidator`); they do **not** load the Android `libmpv` library or exercise
+the UI. The fixture tests and server do not require ffmpeg.
+
+The emulator path requires KVM and an actually listed Android TV x86_64 system
+image; do not assume an API 37 TV image exists. This environment has no emulator
+or device attached and its KVM is not usable by the current user, so the
+emulator/`adb` steps in
+[docs/TESTING.md](docs/TESTING.md#linux-test-paths-and-host-checks) are
+instructions, not executed results. An emulator run would not establish
+Chromecast/TV hardware codec, HDR, or performance compatibility.
+
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - components, playback flow,
@@ -129,9 +174,9 @@ empty playlists, are in [docs/TESTING.md](docs/TESTING.md).
 ## License and repository status
 
 The app source license has not been selected in this checkout. The project
-repository is private (<https://github.com/kdmn2/mpv-droid>) and no source has
-been pushed yet. That is acceptable for private use, but it does not authorize
-public redistribution or support a GPL-compliance claim.
+repository is private (<https://github.com/kdmn2/mpv-droid>) and this tree is
+pushed to its `main` branch. That is acceptable for private use, but it does not
+authorize public redistribution or support a GPL-compliance claim.
 
 The libmpv AAR is effectively **GPL-3.0-or-later** when distributed, because of
 its bundled FFmpeg/GPL components. Do not distribute binaries or claim
