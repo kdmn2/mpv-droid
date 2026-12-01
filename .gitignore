@@ -1,0 +1,83 @@
+# ---------------------------------------------------------------------------
+# mpv-droid .gitignore
+# NOTE: Do NOT ignore *.jar -- gradle/wrapper/gradle-wrapper.jar is committed.
+# NOTE: Do NOT ignore *.m3u / *.m3u8 -- intentional playlist fixtures may be
+#       added later; only generated media directories/extensions are ignored.
+# ---------------------------------------------------------------------------
+
+# Gradle / Kotlin build caches
+.gradle/
+.kotlin/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android build outputs / cross-compilation
+.cxx/
+.externalNativeBuild/
+captures/
+
+# IDE / editor
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local machine config (SDK paths, keys)
+local.properties
+local.properties.*
+
+# Secrets & signing material
+.env
+.env.*
+*.env
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+secrets/
+*.pem
+*.pk8
+
+# Logs
+*.log
+logs/
+
+# Python (fixture tooling under scripts/)
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Generated test media (produced by scripts/generate_test_media.sh).
+# Default output is outside the repo; ignore an in-repo folder if used.
+/test-media/
+test-media/
+# Generated audio/video containers (MPEG-TS .ts, MP4, MKV). Source/assets are
+# .kt/.xml/.py/.sh/.md and are unaffected by these patterns.
+*.mp4
+*.ts
+*.mkv
+*.webm
+*.m4a
+*.aac
+
+# Android packages
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# OS cruft
+.DS_Store
+Thumbs.db

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">mpv-droid</string>
+
+    <string name="url_title">mpv-droid</string>
+    <string name="url_subtitle">Open an HTTP(S) M3U or HLS stream</string>
+    <string name="url_hint">https://example.com/playlist.m3u8</string>
+    <string name="url_open">Save &amp; open</string>
+    <string name="url_privacy">Only the URL is saved, in this app\'s private storage. Playlist entries and credentials are not saved by this app.</string>
+    <string name="url_error_empty">Enter a stream URL.</string>
+    <string name="url_error_scheme">Only http:// and https:// URLs are supported.</string>
+    <string name="url_error_host">Enter a complete URL with a host name.</string>
+    <string name="url_error_save">The URL could not be saved. Check storage and try again.</string>
+    <string name="url_error_player">The player engine could not start on this device.</string>
+
+    <string name="channels_header">Channels</string>
+    <string name="channels_header_count">Channels (%1$d)</string>
+    <string name="channels_subtitle">Loaded by mpv from the current stream</string>
+    <string name="channels_empty">No channels found in this stream.</string>
+    <string name="channels_hint">Press Back to change the URL.</string>
+
+    <string name="player_content_description">Video player</string>
+    <string name="loading_stream">Opening stream\u2026</string>
+    <string name="loading_channel">Opening channel\u2026</string>
+    <string name="playback_failed">Playback failed. Check your network or the stream URL.</string>
+    <string name="source_failed">Could not open the stream. Check the URL and your network.</string>
+    <string name="playback_ended">Playback finished.</string>
+    <string name="retry">Retry</string>
+    <string name="replay">Replay</string>
+    <string name="edit_url">Change URL</string>
+</resources>

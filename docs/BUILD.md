@@ -1,0 +1,219 @@
+# Building and test setup (Linux)
+
+> Status: an independent builder rerun of this tree reported `BUILD SUCCESSFUL`
+> for debug assembly, unit tests and lint. See
+> [VERIFICATION.md](VERIFICATION.md) for the command, APK identity and caveats.
+> This document remains setup guidance; a rebuild in a different environment
+> can still differ.
+
+## Configured versions
+
+| Component | Configured value | Source checked |
+|---|---|---|
+| Android Gradle Plugin | 9.5.3 | Android Gradle plugin 9.5 release notes (2026-12-01): API 37 max, Gradle 9.6.0 minimum/default, JDK 17 minimum/default |
+| Gradle | 9.9.3 | `services.gradle.org/versions/all` lists 9.9.3 as current; wrapper SHA-256 `4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b` |
+| JDK | 21 | Used by the local toolchain; above AGP 9.5's documented minimum/default of 17. Build compatibility is not yet reported |
+| `minSdk` | 26 | libmpv 1.1.0 release notes |
+| `compileSdk` / `targetSdk` | **37** | Current `app/build.gradle.kts`; supported by AGP 9.5 |
+| `buildToolsVersion` | 37.0.0 | Pinned in the current build file |
+| `dev.jdtech.mpv:libmpv` | 1.1.0 | Maven Central POM (published 2026-11-15); bundled mpv 0.42.0 |
+
+AGP 9.5 documents build-tools 36.0.0 as its default, but the current app build
+pins `buildToolsVersion = "37.0.0"`, matching the local toolchain. Install
+build-tools 37.0.0 (or update both the pin and the installed package together
+after license review). Do not assume Gradle will silently substitute another
+version.
+
+## Disk and platform assumptions
+
+- Linux x86_64 host for building.
+- Several GB free: the user-local JDK + Android SDK is roughly 1.5 GB before
+  Gradle distributions, dependency caches and build outputs. A 3 GB free
+  `/tmp` is not enough for a durable install; use a persistent user directory
+  or verify free space first with `df -h`.
+- No root, no `sudo`, no system package installation.
+- Network access is needed once for the JDK, SDK packages, Gradle distribution
+  and Maven dependencies. Later builds can use existing caches.
+
+## Reproducible user-local toolchain
+
+The exact install method is up to the build operator. Keep everything under a
+single user-owned directory, for example:
+
+```bash
+TOOLCHAIN_ROOT="$HOME/.local/opt/android-toolchain"
+export JAVA_HOME="$TOOLCHAIN_ROOT/jdk"
+export ANDROID_HOME="$TOOLCHAIN_ROOT/sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export GRADLE_USER_HOME="$HOME/.gradle"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+```
+
+`GRADLE_USER_HOME` may also live under `$TOOLCHAIN_ROOT` if you want the whole
+setup self-contained. Adjust the paths to wherever the JDK and SDK actually
+are; do not hardcode this example into project files.
+
+### 1. JDK 21
+
+Install a user-local JDK 21 (for example a vendor OpenJDK/Temurin 21 archive)
+and verify the vendor's published checksum. Confirm it is the selected JDK:
+
+```bash
+"$JAVA_HOME/bin/java" -version
+```
+
+### 2. Android command-line tools and SDK
+
+Install the Android command-line tools into:
+
+```
+$ANDROID_HOME/cmdline-tools/latest/
+```
+
+Use the official Android developer download. Then install only what is needed,
+with an explicit SDK root:
+
+```bash
+sdkmanager --sdk_root="$ANDROID_HOME" \
+  "platform-tools" \
+  "platforms;android-37"
+```
+
+Add `"build-tools;37.0.0"` to match the pinned build configuration. Optional
+emulator packages are not required for a command-line build.
+
+### 3. Accept licenses deliberately
+
+SDK licenses are a user decision. Review each prompt interactively:
+
+```bash
+sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+```
+
+Do **not** pipe `yes` into this command, set an environment variable that
+auto-accepts licenses, or copy a pre-accepted license file from another
+machine. If license approval is unavailable in your environment, stop and ask
+the owner; the build cannot be made reproducible by silently accepting terms.
+
+### 4. Gradle wrapper
+
+The repository includes the Gradle wrapper. The wrapper properties pin Gradle
+9.9.3 and a SHA-256 checksum. Verify the wrapper reports the expected version:
+
+```bash
+./gradlew --version
+```
+
+The wrapper downloads into `GRADLE_USER_HOME`; that is expected. Do not replace
+it with a system Gradle of a different version.
+
+## Build commands
+
+Run from the repository root once the toolchain is ready. The recorded pass is
+in [VERIFICATION.md](VERIFICATION.md); reproduce with:
+
+```bash
+./gradlew --version
+./gradlew :app:assembleDebug --no-daemon --stacktrace
+```
+
+Common checks after a successful debug build:
+
+```bash
+./gradlew :app:lintDebug --no-daemon
+./gradlew :app:testDebugUnitTest --no-daemon
+```
+
+Do not treat a command in this document as executed. Record the actual result,
+including failures, in the build log or task report.
+
+### Check the packaged ABIs
+
+After a successful debug build:
+
+```bash
+unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/'
+```
+
+Expected at minimum: `lib/arm64-v8a/` and `lib/armeabi-v7a/`. The current build
+configuration also lists x86 and x86_64; x86_64 is optional for emulator use.
+See the ABI note in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+### Check backup and logging settings
+
+The built artifact should show backup disabled and no source URLs in logs.
+Manifest-level check (path to `aapt2` depends on installed build-tools):
+
+```bash
+"$ANDROID_HOME/build-tools/37.0.0/aapt2" dump xmltree \
+  --file AndroidManifest.xml app/build/outputs/apk/debug/app-debug.apk |
+  grep -i allowBackup
+```
+
+The source manifest already declares `android:allowBackup="false"`,
+`android:fullBackupContent="@xml/backup_rules"` and
+`android:dataExtractionRules="@xml/data_extraction_rules"`; both rule files
+exclude all domains. The decoded APK was reported to retain those references
+and exclusion resources. This is not a runtime backup test. Logging and HTTPS checks are in
+[TESTING.md](TESTING.md).
+
+## Device and emulator notes
+
+### Physical device is the primary target
+
+```bash
+adb devices -l
+adb shell getprop ro.product.cpu.abi
+adb shell getprop ro.product.cpu.abilist
+adb shell getprop ro.build.version.sdk
+```
+
+Do not assume a Chromecast or TV is arm64. A 64-bit CPU may run a 32-bit
+Android userspace, so both ARM ABIs should be packaged and the installed APK
+should match the queried ABI list.
+
+### Emulator is optional and currently blocked here
+
+An x86_64 emulator image is supported by the AAR's native libraries, but:
+
+- no emulator run has been attempted in this environment;
+- `/dev/kvm` is `root:kvm` with mode `660`, and the current user is not in the
+  `kvm` group, so hardware acceleration is unavailable;
+- fixing that requires an administrator to change group membership or device
+  permissions. Do not use `sudo` for this without explicit approval. Software
+  emulation is slow and is not a substitute for device validation.
+
+If a physical device is unavailable, report the KVM blocker rather than
+claiming emulator coverage.
+
+## Optional local environment report
+
+This is **not a project requirement** and must not be hardcoded in build files.
+At the time this document was written, a tool worker reported:
+
+- user-local root: `$HOME/.local/opt/android-toolchain` (on this machine,
+  `/home/kidman/.local/opt/android-toolchain`);
+- environment helper: `<root>/env.sh`;
+- JDK 21.0.13.1+2;
+- Gradle 9.9.3 wrapper checksum verified;
+- AGP 9.5.3 available;
+- SDK platform `android-37` (r02), build-tools 37.0.0, platform-tools 37.0.3.
+
+That environment report is not a build result. The recorded app build pass is
+in [VERIFICATION.md](VERIFICATION.md); device and runtime checks remain
+unexecuted.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `JAVA_HOME`/version mismatch | `"$JAVA_HOME/bin/java" -version`, then `./gradlew --version` |
+| SDK package missing | `sdkmanager --sdk_root="$ANDROID_HOME" --list_installed` |
+| License error | Re-run `sdkmanager --licenses` interactively; do not auto-accept |
+| Build-tools mismatch | Install the documented default or pin the installed version explicitly |
+| Out of disk | `df -h`, prune old caches/build outputs deliberately |
+| Emulator cannot start | Check `/dev/kvm` permissions and `id`; see blocker above |
+| Native library load failure | Query device ABI and inspect packaged `lib/` directories |
+
+Do not publish, commit, or deploy anything until the owner explicitly approves
+it.

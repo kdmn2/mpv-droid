@@ -1,0 +1,434 @@
+package dev.kdmn.mpvdroid
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import dev.jdtech.mpv.MPVLib
+
+/**
+ * Thin lifecycle/event wrapper around the prebuilt libmpv AAR.
+ *
+ * Playback, playlist parsing and HLS handling stay inside mpv. This class only
+ * sends `loadfile ... replace`, reads the playlist properties mpv exposes, and
+ * selects an entry through `playlist-pos`.
+ */
+class MpvController(
+    context: Context,
+    private val listener: Listener,
+) : MPVLib.EventObserver {
+
+    interface Listener {
+        fun onFileLoaded()
+        fun onPlaylistChanged()
+        fun onPlaybackFailed(error: Int)
+        fun onPlaybackEnded()
+    }
+
+    data class PlaylistSnapshot(
+        val currentIndex: Int,
+        val labels: List<String>,
+    )
+
+    enum class SelectionResult { STARTED, ALREADY_CURRENT, UNAVAILABLE }
+
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var mpv: MPVLib? = null
+    private var started = false
+    private var released = false
+    private var surfaceAttached = false
+    private var pendingUrl: String? = null
+    private var loadedOnce = false
+    private var failureShown = false
+    private var endedNotified = false
+    private var cachedCount = -1
+    private var cachedLabels: List<String> = emptyList()
+
+    private val idleCheck = Runnable {
+        if (released || failureShown || endedNotified || !loadedOnce) return@Runnable
+        if (mpv?.getPropertyBoolean("idle-active") == true) {
+            endedNotified = true
+            listener.onPlaybackEnded()
+        }
+    }
+
+    private val loadWatchdog = Runnable {
+        if (released || loadedOnce || failureShown) return@Runnable
+        failureShown = true
+        pendingUrl = null
+        stopPlayback()
+        listener.onPlaybackFailed(MPVLib.MpvError.MPV_ERROR_LOADING_FAILED)
+    }
+
+    fun start(): Boolean {
+        if (started) return true
+        if (released) return false
+
+        return try {
+            val library = MPVLib.create(appContext) ?: return false
+            mpv = library
+
+            // nativeCreate() asks for verbose logs. Drop them immediately so
+            // mpv can never echo a source URL (or its credentials) to logcat.
+            library.requestLogMessages("no")
+            library.setOptionString("msg-level", "all=no")
+
+            // Keep playback behaviour inside the app and avoid reading config
+            // or running scripts from storage.
+            library.setOptionString("config", "no")
+            library.setOptionString("load-scripts", "no")
+            library.setOptionString("osc", "no")
+
+            // TLS verification stays enabled. FFmpeg on Android has no default
+            // CA path, so hand it the platform trust store as a PEM bundle.
+            // If the export fails we still keep verification on: HTTPS streams
+            // then fail visibly instead of silently being accepted insecurely.
+            library.setOptionString("tls-verify", "yes")
+            TlsTrust.prepareCaFile(appContext)?.let { caFile ->
+                library.setOptionString("tls-ca-file", caFile.absolutePath)
+            }
+
+            // These mirror the known-good mpv-android Android surface setup.
+            library.setOptionString("vo", "gpu")
+            library.setOptionString("gpu-context", "android")
+            library.setOptionString("opengl-es", "yes")
+            library.setOptionString("hwdec", "mediacodec,mediacodec-copy")
+            library.setOptionString("hwdec-codecs", HW_CODECS)
+            library.setOptionString("ao", "audiotrack,opensles")
+            library.setOptionString("audio-set-media-role", "yes")
+
+            // The surface is only attached while the player screen is visible.
+            library.setOptionString("force-window", "no")
+            library.setOptionString("idle", "yes")
+
+            // Never advance through the playlist on our own: the channel list
+            // is the only way to move between entries, so a broken entry cannot
+            // silently be skipped or trap the app in a retry/skip loop. On EOF
+            // mpv pauses on the last frame instead; on errors we stop playback
+            // explicitly in handleFailure().
+            library.setOptionString("keep-open", "always")
+
+            library.init()
+            library.addObserver(this)
+            library.observeProperty("playlist-pos", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+            library.observeProperty("playlist-count", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+            library.observeProperty("idle-active", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+            library.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+
+            started = true
+            true
+        } catch (_: Throwable) {
+            mpv?.let { library -> runCatching { library.destroy() } }
+            mpv = null
+            started = false
+            false
+        }
+    }
+
+    fun load(url: String) {
+        val library = mpv
+        if (!started || released || library == null) {
+            listener.onPlaybackFailed(MPVLib.MpvError.MPV_ERROR_UNINITIALIZED)
+            return
+        }
+
+        resetAttempt()
+        library.setPropertyBoolean("pause", false)
+        // Also covers waiting for a surface; startLoad() re-arms it.
+        armLoadWatchdog()
+        if (surfaceAttached) {
+            startLoad(library, url)
+        } else {
+            pendingUrl = url
+        }
+    }
+
+    fun selectChannel(index: Int): SelectionResult {
+        val library = mpv
+        if (!started || released || library == null) return SelectionResult.UNAVAILABLE
+
+        val count = library.getPropertyInt("playlist-count") ?: 0
+        if (index !in 0 until count) return SelectionResult.UNAVAILABLE
+
+        val current = library.getPropertyInt("playlist-pos") ?: -1
+        val atEnd = library.getPropertyBoolean("eof-reached") == true
+
+        if (index == current && loadedOnce && !atEnd) {
+            // Already loaded: just make sure it is unpaused. Setting the same
+            // playlist-pos again would not emit FILE_LOADED and the UI would
+            // wait forever for it.
+            mainHandler.removeCallbacks(idleCheck)
+            pendingUrl = null
+            failureShown = false
+            endedNotified = false
+            library.setPropertyBoolean("pause", false)
+            return SelectionResult.ALREADY_CURRENT
+        }
+
+        resetAttempt()
+        pendingUrl = null
+        library.setPropertyBoolean("pause", false)
+        if (index == current) {
+            // Force a reload of the current entry (e.g. after an error or EOF)
+            // where a property write to the same value would be a no-op.
+            library.command(arrayOf("playlist-play-index", index.toString()))
+        } else {
+            library.setPropertyInt("playlist-pos", index)
+        }
+        armLoadWatchdog()
+        return SelectionResult.STARTED
+    }
+
+    fun readPlaylist(): PlaylistSnapshot {
+        val library = mpv
+        if (!started || released || library == null) {
+            return PlaylistSnapshot(currentIndex = -1, labels = emptyList())
+        }
+
+        val count = library.getPropertyInt("playlist-count") ?: 0
+        val currentIndex = library.getPropertyInt("playlist-pos") ?: -1
+        if (count <= 0) {
+            cachedCount = 0
+            cachedLabels = emptyList()
+            return PlaylistSnapshot(currentIndex, emptyList())
+        }
+
+        // Channel changes only change playlist-pos, so rebuild labels only when
+        // the entry count changes (or after a load invalidates the cache).
+        val labels = if (count == cachedCount && cachedLabels.size == count) {
+            cachedLabels
+        } else {
+            val built = ArrayList<String>(count)
+            for (index in 0 until count) {
+                val title = library.getPropertyString("playlist/$index/title")
+                val filename = library.getPropertyString("playlist/$index/filename")
+                built.add(dev.kdmn.mpvdroid.core.ChannelLabels.label(index, title, filename))
+            }
+            cachedCount = count
+            cachedLabels = built
+            built
+        }
+        return PlaylistSnapshot(currentIndex, labels)
+    }
+
+    fun isPaused(): Boolean {
+        val library = mpv
+        if (!started || released || library == null) return false
+        return library.getPropertyBoolean("pause") ?: false
+    }
+
+    fun pause() {
+        val library = mpv
+        if (!started || released || library == null) return
+        library.setPropertyBoolean("pause", true)
+    }
+
+    fun play() {
+        val library = mpv
+        if (!started || released || library == null) return
+        library.setPropertyBoolean("pause", false)
+    }
+
+    fun togglePause() {
+        val library = mpv
+        if (!started || released || library == null) return
+        val paused = library.getPropertyBoolean("pause") ?: true
+        library.setPropertyBoolean("pause", !paused)
+    }
+
+    fun seekRelative(seconds: Int) {
+        val library = mpv
+        if (!started || released || library == null) return
+        library.command(arrayOf("seek", seconds.toString(), "relative"))
+    }
+
+    fun attachSurface(surface: Surface) {
+        val library = mpv
+        if (!started || released || library == null || surfaceAttached) return
+
+        try {
+            library.attachSurface(surface)
+            surfaceAttached = true
+            library.setPropertyString("force-window", "yes")
+            library.setPropertyString("vo", "gpu")
+            pendingUrl?.let { url ->
+                pendingUrl = null
+                startLoad(library, url)
+            }
+        } catch (_: Throwable) {
+            failureShown = true
+            mainHandler.removeCallbacks(loadWatchdog)
+            listener.onPlaybackFailed(MPVLib.MpvError.MPV_ERROR_VO_INIT_FAILED)
+        }
+    }
+
+    fun surfaceSizeChanged(width: Int, height: Int) {
+        val library = mpv
+        if (!started || released || library == null || !surfaceAttached) return
+        library.setPropertyString("android-surface-size", "${width}x$height")
+    }
+
+    fun detachSurface() {
+        val library = mpv
+        if (!started || released || library == null || !surfaceAttached) return
+
+        // Disable video output before releasing the surface, as mpv-android does.
+        runCatching { library.setPropertyString("vo", "null") }
+        runCatching { library.setPropertyString("force-window", "no") }
+        runCatching { library.detachSurface() }
+        surfaceAttached = false
+    }
+
+    fun release() {
+        if (released) return
+        released = true
+        pendingUrl = null
+        mainHandler.removeCallbacksAndMessages(null)
+
+        val library = mpv
+        mpv = null
+        if (library != null) {
+            runCatching { library.removeObserver(this) }
+            if (surfaceAttached) {
+                runCatching { library.setPropertyString("vo", "null") }
+                runCatching { library.setPropertyString("force-window", "no") }
+                runCatching { library.detachSurface() }
+            }
+            runCatching { library.destroy() }
+        }
+
+        started = false
+        surfaceAttached = false
+    }
+
+    override fun event(eventId: Int) {
+        mainHandler.post {
+            if (released) return@post
+            when (eventId) {
+                MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> handleFileLoaded()
+            }
+        }
+    }
+
+    override fun eventEndFile(reason: Int, error: Int) {
+        mainHandler.post {
+            if (released) return@post
+            if (reason == MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR || error < 0) {
+                handleFailure(error)
+            }
+        }
+    }
+
+    override fun eventProperty(property: String, value: Long) {
+        mainHandler.post {
+            if (released) return@post
+            if (property == "playlist-pos" || property == "playlist-count") {
+                listener.onPlaylistChanged()
+            }
+        }
+    }
+
+    override fun eventProperty(property: String, value: Boolean) {
+        mainHandler.post {
+            if (released) return@post
+            when (property) {
+                "idle-active" -> {
+                    if (value) {
+                        scheduleIdleCheck()
+                    } else {
+                        mainHandler.removeCallbacks(idleCheck)
+                    }
+                }
+                "eof-reached" -> {
+                    if (value) handleEnded()
+                }
+            }
+        }
+    }
+
+    private fun startLoad(library: MPVLib, url: String) {
+        library.setPropertyBoolean("pause", false)
+        // Let mpv detect M3U/HLS itself. Do not use loadlist or a custom parser.
+        library.command(arrayOf("loadfile", url, "replace"))
+        armLoadWatchdog()
+    }
+
+    private fun armLoadWatchdog() {
+        mainHandler.removeCallbacks(loadWatchdog)
+        mainHandler.postDelayed(loadWatchdog, LOAD_TIMEOUT_MS)
+    }
+
+    private fun resetAttempt() {
+        mainHandler.removeCallbacks(idleCheck)
+        mainHandler.removeCallbacks(loadWatchdog)
+        pendingUrl = null
+        loadedOnce = false
+        failureShown = false
+        endedNotified = false
+        cachedCount = -1
+        cachedLabels = emptyList()
+    }
+
+    private fun handleFileLoaded() {
+        loadedOnce = true
+        mainHandler.removeCallbacks(idleCheck)
+        mainHandler.removeCallbacks(loadWatchdog)
+        // Titles may only be final now; drop the cached labels once.
+        cachedCount = -1
+        cachedLabels = emptyList()
+
+        if (failureShown) {
+            // A failed entry should not silently auto-advance the UI.
+            stopPlayback()
+            return
+        }
+        listener.onFileLoaded()
+    }
+
+    private fun handleFailure(error: Int) {
+        mainHandler.removeCallbacks(idleCheck)
+        mainHandler.removeCallbacks(loadWatchdog)
+
+        if (failureShown) {
+            // Already reported this attempt; keep playback stopped instead of
+            // letting mpv skip through the rest of the playlist.
+            stopPlayback()
+            return
+        }
+
+        failureShown = true
+        // Stop immediately but keep the playlist so the channel list is still
+        // usable. This bounds recovery to one explicit user retry.
+        stopPlayback()
+        listener.onPlaybackFailed(error)
+    }
+
+    private fun handleEnded() {
+        if (!loadedOnce || failureShown || endedNotified) return
+        // Guard against a stale queued event from the previous entry.
+        if (mpv?.getPropertyBoolean("eof-reached") != true) return
+        endedNotified = true
+        listener.onPlaybackEnded()
+    }
+
+    private fun stopPlayback() {
+        pendingUrl = null
+        val library = mpv ?: return
+        runCatching { library.command(arrayOf("stop", "keep-playlist")) }
+        runCatching { library.setPropertyBoolean("pause", true) }
+    }
+
+    private fun scheduleIdleCheck() {
+        if (!loadedOnce || failureShown || endedNotified) return
+        mainHandler.removeCallbacks(idleCheck)
+        // Allow mpv to settle before declaring the player idle.
+        mainHandler.postDelayed(idleCheck, 400L)
+    }
+
+    private companion object {
+        const val HW_CODECS = "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1"
+        const val LOAD_TIMEOUT_MS = 30_000L
+    }
+}

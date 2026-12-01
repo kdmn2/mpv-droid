@@ -1,0 +1,196 @@
+# Architecture
+
+> Status: current source design. The app implementation is present, and an
+> independent builder rerun reported a successful debug build, unit tests and
+> lint. There has still been no device/emulator run, so this is not evidence
+> that any runtime behavior works. See [VERIFICATION.md](VERIFICATION.md).
+
+## Shape
+
+A single-screen Android TV app:
+
+- Kotlin, plain Android SDK. No Compose, no web view, no service stack.
+- One `Activity` owns the UI and libmpv lifecycle.
+- A `SurfaceView` provides the video surface to libmpv.
+- A `ListView` presents playlist/channel entries once mpv reports them.
+- Shared preferences hold the single saved source URL. There is no database and
+  no second credential store.
+
+This is intentionally a thin wrapper. It does not implement a player UI beyond
+what is needed for TV remote operation, error display and retry.
+
+## Playback dependency
+
+The only playback dependency is the third-party Maven AAR:
+
+```
+dev.jdtech.mpv:libmpv:1.1.0
+```
+
+Published/fetched from Maven Central. The AAR bundles:
+
+- mpv 0.42.0
+- FFmpeg 9.0.2 and the other native libraries listed in
+  [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)
+
+The app does **not** build mpv, FFmpeg, or any native code. There is no NDK
+build, no native source patch, and no locally maintained mpv fork. Playback
+behavior is whatever the published AAR provides.
+
+The AAR supports `minSdk` 26 and was published for `compileSdk` 37. It contains
+native libraries for `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64` (checked in
+the published 1.1.0 archive).
+
+## Source model and persistence
+
+The app stores one source URL string.
+
+- It is saved (trimmed) in the app's private shared preferences using
+  `SharedPreferences.commit()`, so the write completes before playback starts.
+- The URL may include query tokens or credentials. Those tokens are **not
+  encrypted at rest** by the app; Android private storage is the only
+  protection assumed.
+- The source manifest declares `android:allowBackup="false"`,
+  `android:fullBackupContent="@xml/backup_rules"` and
+  `android:dataExtractionRules="@xml/data_extraction_rules"`. Both XML rule
+  sets exclude root, file, database, shared-preference and external domains
+  from backup/transfer. The decoded APK was reported to contain those
+  references and exclusion resources; the manifest settings alone are not a
+  runtime backup test.
+- The source sets mpv log messages off (`requestLogMessages("no")` and
+  `msg-level=all=no`). A built-app logcat check is still required; libmpv
+  1.1.0 can otherwise echo source URLs to logcat.
+
+No claim is made that private preferences are a secure credential vault. A
+user who needs strong secret protection should not store long-lived provider
+tokens in this app.
+
+## HTTPS and certificate trust
+
+The app does not disable TLS verification. At mpv startup it:
+
+1. obtains the platform default `TrustManagerFactory`;
+2. collects the accepted X.509 issuers from its `X509TrustManager`;
+3. writes them as a PEM bundle to the app-private file
+   `files/mpv-system-ca.pem`;
+4. sets mpv `tls-verify=yes` and, when the export succeeds,
+   `tls-ca-file=<that file>`.
+
+If the export fails, the code leaves `tls-verify=yes` in place and simply does
+not set `tls-ca-file`. That is intended to fail closed rather than trust all
+certificates, but it means HTTPS sources may fail until the export works. There
+is no vendored CA bundle and no trust-all `TrustManager`.
+
+This is source behavior only. It is **not verified** that libmpv/FFmpeg honors
+the option for every source, that all required public or private CAs are
+exported, that user-installed CAs are included, or that HTTPS playback works on
+a device. The system-CA bundle is refreshed on the next app process start.
+
+## Load and playlist flow
+
+1. The user enters or selects a URL and confirms play.
+2. The app saves the validated URL string (subject to the persistence rules
+   above).
+3. The app initializes libmpv, attaches the `SurfaceView` surface, and calls
+   mpv's native `loadfile` command with `replace`.
+4. mpv/FFmpeg decides how to open the URL. This includes direct HLS. The app
+   does not decide based on a `.m3u8` suffix whether something is HLS; it does
+   not claim that filenames are a reliable classification. One direct stream is
+   opened per mpv load; mpv's own HLS/demuxer behavior handles the stream.
+5. If mpv loaded a playlist, the app reads mpv's native playlist state
+   (`playlist`, `playlist-pos`, `playlist-count`, or the equivalent public
+   libmpv properties available in 1.1.0) and presents those entries as
+   channels. Selection asks mpv to change playlist position.
+6. End-of-file and error events drive the error/retry state. Retry reissues the
+   load rather than reparsing anything in Kotlin.
+
+### Playback control details
+
+- `keep-open=always` is set. The app never auto-advances the playlist: EOF
+  pauses on the last frame, and failures stop playback so the user explicitly
+  retries or selects another channel. This avoids silent skipping or a
+  retry/skip loop through a broken playlist.
+- A 30-second load watchdog arms on each load/selection. If no file-loaded
+  event arrives, it reports a loading failure through the same error/retry UI.
+- Playlist labels are cached in `MpvController` and rebuilt only when
+  `playlist-count` changes or a load invalidates the cache. The first build
+  reads `playlist/<index>/title` and `playlist/<index>/filename` for every
+  entry over JNI on the main thread. A very large playlist can therefore stall
+  first display; this is a known source-level limitation, not a measured
+  device result.
+
+### No production playlist parser
+
+There is deliberately no custom M3U/M3U8 parser in production code:
+
+- mpv performs playlist loading, relative URL resolution, EXTINF handling and
+  HLS demuxing.
+- The app may display metadata that mpv reports, but it must not parse playlist
+  files itself.
+- The local fixture server and its tests are test infrastructure only. Their
+  small synthetic playlists must not be copied into the app as a parser.
+
+This keeps behavior consistent with mpv and avoids a second, divergent
+implementation of playlist semantics.
+
+## ABI and packaging
+
+The build must package at least both ARM ABIs available in the AAR:
+
+- `arm64-v8a`
+- `armeabi-v7a`
+
+The current app build configuration also lists `x86` and `x86_64`; the
+independently built APK was reported to contain all four ABIs, with 10 `.so`
+files per ABI. The x86_64 library can support an optional emulator, but no
+emulator run has been performed. Packaging an ABI does not prove that every
+device should receive it; installation still depends on the device's supported
+ABI list.
+
+Do not assume a physical Chromecast or other Android TV device is arm64 just
+because its CPU supports 64-bit. A 64-bit-capable SoC can run a 32-bit Android
+userspace. Query the device before choosing an APK/ABI:
+
+```bash
+adb shell getprop ro.product.cpu.abi
+adb shell getprop ro.product.cpu.abilist
+adb shell getprop ro.build.version.sdk
+```
+
+The independently built debug APK was reported to contain all four ABIs and
+10 `.so` files per ABI. Re-check with `unzip -l ... | grep 'lib/'` if you rebuild
+from a different tree; see [VERIFICATION.md](VERIFICATION.md).
+
+## TV and remote expectations
+
+The app is designed for a D-pad, not touch:
+
+- Focus is visible on the URL field, list, play/retry controls.
+- Up/down moves through the list; center selects.
+- Back returns from playback or dismisses the current screen according to the
+  app's navigation design.
+- An error state exposes a focusable retry action.
+
+The source registers an `OnBackInvokedCallback` on API 33+ (targetSdk 37) and
+keeps `onBackPressed` for older APIs; both call the same handler. This
+registration path has **not** been runtime tested. Remote focus, Back handling,
+and retry focus must be exercised with `adb shell input keyevent ...` and with
+the actual remote/Chromecast after the app is built. See
+[TESTING.md](TESTING.md).
+
+## Failure modes
+
+libmpv and the network can fail in ways the wrapper cannot prevent:
+
+- invalid or malformed playlists
+- HTTP 404/5xx responses
+- connection refused or offline endpoints
+- stalled responses and network timeouts
+- unsupported codecs or HLS variants
+- HTTPS certificate verification failure, including when the platform CA export
+  cannot be written
+- device ABI mismatch (native library will not load)
+
+The wrapper should surface a concise error and a retry path without crashing or
+logging the source URL. Whether a specific error produces a usable message
+depends on the AAR's callbacks and remains to be verified.

@@ -1,0 +1,140 @@
+# mpv-droid
+
+A deliberately small Android TV wrapper around
+[libmpv](https://github.com/jarnedemeulemeester/libmpv-android). The app takes
+one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
+and FFmpeg.
+
+> **Status: build verification passed; runtime unverified.**
+> An independent forced rerun of debug assembly, unit tests and lint reported
+> `BUILD SUCCESSFUL` (24 tests passed, lint clean). There has been no
+> physical-device or emulator run, so nothing here is a runtime or distribution
+> claim. See [docs/VERIFICATION.md](docs/VERIFICATION.md) for the recorded
+> results and [docs/TESTING.md](docs/TESTING.md) for the checks still to run.
+
+## Scope
+
+- Native Kotlin `Activity` using a `SurfaceView` for video and a `ListView` for
+  channels reported by mpv, plus shared preferences for the saved URL.
+- One saved URL field. No account system, database, EPG, recording, or custom
+  playlist parser.
+- libmpv from the third-party Maven AAR `dev.jdtech.mpv:libmpv:1.1.0`, which
+  bundles mpv 0.42.0 and FFmpeg. No NDK build and no mpv source modifications.
+- Direct HLS is handled by mpv/FFmpeg. A URL is not classified by its filename;
+  one direct stream is opened per mpv load. Playlist/channel state is read from
+  mpv's `playlist`-related properties after mpv has loaded the URL.
+
+## Playback behavior in source
+
+- mpv uses `keep-open=always`. The app never auto-advances a playlist; EOF
+  pauses on the last frame and errors stop playback so the user can retry or
+  pick another channel.
+- A 30-second load watchdog reports a load failure if no file-loaded event
+  arrives, reusing the normal error/retry UI.
+- Playlist labels are cached and rebuilt only when the entry count changes. The
+  first build queries each entry's title and filename over JNI on the main
+  thread, so a very large playlist can stall the UI on first display. This is a
+  known source-level limitation, not a measured device result.
+- HTTPS verification stays enabled. If exporting the platform CA bundle fails,
+  mpv gets `tls-verify=yes` without `tls-ca-file`, so the app fails closed.
+- The saved URL is written with `SharedPreferences.commit()` so the write
+  completes before playback starts.
+- API 33+ Back uses `OnBackInvokedCallback`; older APIs use `onBackPressed`.
+  Both call the same handler.
+
+## Android configuration
+
+| Item | Value | Notes |
+|---|---|---|
+| `minSdk` | 26 | Matches libmpv 1.1.0's published minimum |
+| `compileSdk` / `targetSdk` | **37** | Both are 37 in `app/build.gradle.kts` |
+| `buildToolsVersion` | 37.0.0 | Pinned in the current build file |
+| Android Gradle Plugin | 9.5.3 | Release notes checked 2026-12-01 |
+| Gradle | 9.9.3 | Current release, wrapper checksum pinned |
+| JDK | 21 | Above AGP 9.5's documented minimum/default of 17; build verification pending |
+| libmpv | `dev.jdtech.mpv:libmpv:1.1.0` | AAR; bundled mpv 0.42.0 |
+
+These are the current build-file values, not a passing build report. See
+[docs/BUILD.md](docs/BUILD.md).
+
+## Security and privacy summary
+
+- The source URL can contain access tokens. It is stored in private app shared
+  preferences; the preferences are **not encrypted**.
+- The source manifest declares `allowBackup="false"`, with
+  `fullBackupContent="@xml/backup_rules"` and
+  `dataExtractionRules="@xml/data_extraction_rules"`. Both rule files exclude
+  all backup and transfer domains. The decoded APK was reported to retain these
+  references and exclusions; runtime backup behavior is still untested.
+- The source configures HTTPS trust by exporting the platform `TrustManager`
+  accepted CAs to an app-private PEM and setting mpv
+  `tls-verify=yes`/`tls-ca-file`. There is no trust-all fallback. HTTPS
+  behavior and CA coverage are **not runtime verified**.
+- The source disables mpv log messages (`requestLogMessages("no")` and
+  `msg-level=all=no`); a built-app logcat check is still required.
+- Do not use real credentials against the local fixtures. The fixtures contain
+  no real provider URL or secret.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the expected data and
+playback flow.
+
+## Local fixtures
+
+The fixture server is local-only and Python-standard-library-only. The Python
+tests and the server do **not** require ffmpeg; ffmpeg is only used to generate
+optional HLS/MP4 playback media. Without generated media, the empty, malformed,
+offline, 404 and stalled fixtures still work; media-dependent playback is
+blocked, not failed. Fixtures are test data, not production code.
+
+```bash
+# 1. Sanity-check the fixture tooling.
+python3 -m py_compile scripts/fixture_server.py scripts/test_fixture_server.py
+python3 scripts/test_fixture_server.py
+
+# 2. Optional, only if ffmpeg is installed: generate HLS + MP4 media.
+#    The server starts without this; media-dependent playback then reports 404.
+if command -v ffmpeg >/dev/null 2>&1; then
+  scripts/generate_test_media.sh --out /tmp/mpv-droid-fixtures/media
+else
+  echo "ffmpeg not installed; media-dependent playback remains blocked"
+fi
+
+# 3. Serve fixtures on localhost (works with or without step 2).
+python3 scripts/fixture_server.py --media-dir /tmp/mpv-droid-fixtures/media
+
+# 4. On a connected Android device, make the host port reachable:
+adb reverse tcp:8765 tcp:8765
+```
+
+Then use `http://127.0.0.1:8765/playlists/relative.m3u` (playlist) or
+`http://127.0.0.1:8765/media/index.m3u8` (direct HLS) in the app. Full manual
+checks, including URL persistence, remote-control behavior, error/retry, and
+empty playlists, are in [docs/TESTING.md](docs/TESTING.md).
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - components, playback flow,
+  storage, ABI and TV behavior expectations.
+- [docs/BUILD.md](docs/BUILD.md) - reproducible user-local Linux toolchain and
+  build commands, license acceptance, KVM note.
+- [docs/VERIFICATION.md](docs/VERIFICATION.md) - recorded build/unit/lint
+  results, APK identity, fixture checks, and the runtime items still unverified.
+- [docs/TESTING.md](docs/TESTING.md) - manual test checklist and fixture
+  endpoint reference. All manual checks remain unexecuted.
+- [docs/LICENSING.md](docs/LICENSING.md) - GPL distribution risks and practical
+  obligations.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) - dependency sources,
+  versions and licenses; not a compliance guarantee.
+
+## License and repository status
+
+The app source license has not been selected in this checkout. The project
+repository is private (<https://github.com/kdmn2/mpv-droid>) and no source has
+been pushed yet. That is acceptable for private use, but it does not authorize
+public redistribution or support a GPL-compliance claim.
+
+The libmpv AAR is effectively **GPL-3.0-or-later** when distributed, because of
+its bundled FFmpeg/GPL components. Do not distribute binaries or claim
+compliance until the app license, complete corresponding source and notices are
+settled. This is a practical warning, not legal advice. See
+[docs/LICENSING.md](docs/LICENSING.md).
