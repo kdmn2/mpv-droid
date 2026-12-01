@@ -88,6 +88,7 @@
                 android:contentDescription="@string/url_settings"
                 android:drawableStart="@drawable/ic_settings"
                 android:drawablePadding="12dp"
+                android:nextFocusDown="@id/versionsScroll"
                 android:nextFocusUp="@id/openButton"
                 android:text="@string/url_settings" />
 
@@ -99,81 +100,50 @@
                 android:text="@string/url_privacy"
                 android:textColor="@color/text_dim"
                 android:textSize="13sp" />
+
+            <!-- App and bundled component versions. Bounded so a long
+                 inventory cannot push the URL flow off screen. -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:text="@string/versions_title"
+                android:textColor="@color/text"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/versionsSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp" />
+
+            <ScrollView
+                android:id="@+id/versionsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:clipToPadding="false"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:nestedScrollingEnabled="true"
+                android:nextFocusUp="@id/urlSettingsButton"
+                android:scrollbars="vertical"
+                tools:ignore="NestedScrolling">
+
+                <LinearLayout
+                    android:id="@+id/versionsList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
         </LinearLayout>
     </ScrollView>
 
-    <!-- Channel list -->
-    <LinearLayout
-        android:id="@+id/listScreen"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:paddingStart="@dimen/screen_horizontal_padding"
-        android:paddingTop="32dp"
-        android:paddingEnd="@dimen/screen_horizontal_padding"
-        android:paddingBottom="16dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/listHeader"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/channels_header"
-            android:textColor="@color/text"
-            android:textSize="30sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/channels_subtitle"
-            android:textColor="@color/text_dim"
-            android:textSize="16sp" />
-
-        <ListView
-            android:id="@+id/channelList"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_marginTop="16dp"
-            android:layout_weight="1"
-            android:choiceMode="singleChoice"
-            android:clipToPadding="false"
-            android:divider="@android:color/transparent"
-            android:dividerHeight="8dp"
-            android:drawSelectorOnTop="false"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:listSelector="@drawable/focus_background"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp" />
-
-        <TextView
-            android:id="@+id/emptyMessage"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="@drawable/focus_background"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:gravity="center"
-            android:padding="24dp"
-            android:text="@string/channels_empty"
-            android:textColor="@color/text_dim"
-            android:textSize="20sp"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/listHint"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="@string/channels_hint"
-            android:textColor="@color/text_dim"
-            android:textSize="14sp" />
-    </LinearLayout>
-
-    <!-- Player -->
+    <!-- Player. The SurfaceView stays attached while the channel browser is
+         open so browsing never interrupts the video underneath. -->
     <FrameLayout
         android:id="@+id/playerScreen"
         android:layout_width="match_parent"
@@ -196,6 +166,122 @@
             android:focusable="true"
             android:focusableInTouchMode="true" />
 
+        <!-- Right-side channel browser. Video remains visible on the left. -->
+        <FrameLayout
+            android:id="@+id/browserOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipChildren="false"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                tools:ignore="UselessParent">
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="0.58" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginTop="24dp"
+                    android:layout_marginEnd="16dp"
+                    android:layout_marginBottom="24dp"
+                    android:layout_weight="0.42"
+                    android:background="@drawable/overlay_panel_background"
+                    android:clipChildren="false"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/listHeader"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="@string/channels_header"
+                            android:textColor="@color/text"
+                            android:textSize="26sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/browserSettingsButton"
+                            style="@style/Widget.MpvDroid.TransportButton"
+                            android:layout_width="64dp"
+                            android:layout_height="64dp"
+                            android:layout_marginStart="8dp"
+                            android:contentDescription="@string/settings_title"
+                            android:drawableTop="@drawable/ic_settings"
+                            android:text="" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:text="@string/channels_subtitle"
+                        android:textColor="@color/text_dim"
+                        android:textSize="15sp" />
+
+                    <ListView
+                        android:id="@+id/channelList"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_marginTop="12dp"
+                        android:layout_weight="1"
+                        android:choiceMode="singleChoice"
+                        tools:ignore="NestedWeights"
+                        android:clipToPadding="false"
+                        android:divider="@android:color/transparent"
+                        android:dividerHeight="6dp"
+                        android:drawSelectorOnTop="false"
+                        android:focusable="true"
+                        android:focusableInTouchMode="true"
+                        android:listSelector="@drawable/focus_background"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp" />
+
+                    <TextView
+                        android:id="@+id/emptyMessage"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/focus_background"
+                        android:focusable="true"
+                        android:focusableInTouchMode="true"
+                        android:gravity="center"
+                        android:padding="18dp"
+                        android:text="@string/channels_empty"
+                        android:textColor="@color/text_dim"
+                        android:textSize="18sp"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/listHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/channels_browser_hint"
+                        android:textColor="@color/text_dim"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
+
         <!-- Bottom transport, opened with Up and closed with Down/Back. -->
         <LinearLayout
             android:id="@+id/transportOverlay"
@@ -208,7 +294,7 @@
             android:background="@drawable/osc_background"
             android:clipToPadding="false"
             android:orientation="vertical"
-            android:padding="24dp"
+            android:padding="20dp"
             android:visibility="gone">
 
             <TextView
@@ -221,6 +307,18 @@
                 android:textColor="@color/text"
                 android:textSize="19sp"
                 android:textStyle="bold" />
+
+            <!-- Compact live stats. Refreshed only by the OSC ticker. -->
+            <TextView
+                android:id="@+id/transportStats"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:lineSpacingExtra="2dp"
+                android:maxLines="2"
+                android:textColor="@color/text_dim"
+                android:textSize="15sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -291,7 +389,7 @@
                     android:drawableTop="@drawable/ic_pause"
                     android:nextFocusLeft="@id/settingsButton"
                     android:nextFocusUp="@id/transportProgress"
-                    android:text="@string/transport_pause" />
+                    android:text="" />
 
                 <Button
                     android:id="@+id/rewindButton"
@@ -303,7 +401,7 @@
                     android:contentDescription="@string/transport_rewind_description"
                     android:drawableTop="@drawable/ic_rewind"
                     android:nextFocusUp="@id/transportProgress"
-                    android:text="@string/transport_rewind" />
+                    android:text="" />
 
                 <Button
                     android:id="@+id/forwardButton"
@@ -315,7 +413,7 @@
                     android:contentDescription="@string/transport_forward_description"
                     android:drawableTop="@drawable/ic_forward"
                     android:nextFocusUp="@id/transportProgress"
-                    android:text="@string/transport_forward" />
+                    android:text="" />
 
                 <Button
                     android:id="@+id/tracksButton"
@@ -327,7 +425,7 @@
                     android:contentDescription="@string/transport_tracks_description"
                     android:drawableTop="@drawable/ic_tracks"
                     android:nextFocusUp="@id/transportProgress"
-                    android:text="@string/transport_tracks" />
+                    android:text="" />
 
                 <Button
                     android:id="@+id/channelsButton"
@@ -339,7 +437,7 @@
                     android:contentDescription="@string/transport_channels_description"
                     android:drawableTop="@drawable/ic_channels"
                     android:nextFocusUp="@id/transportProgress"
-                    android:text="@string/transport_channels" />
+                    android:text="" />
 
                 <Button
                     android:id="@+id/settingsButton"
@@ -351,7 +449,7 @@
                     android:drawableTop="@drawable/ic_settings"
                     android:nextFocusRight="@id/playPauseButton"
                     android:nextFocusUp="@id/transportProgress"
-                    android:text="@string/transport_settings" />
+                    android:text="" />
             </LinearLayout>
         </LinearLayout>
 
@@ -542,13 +640,13 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- Stream information / statistics. Values are read from mpv only while
-         this window is open. -->
+    <!-- Stream information / statistics. A translucent right-side panel so the
+         video stays visible; values are read from mpv only while open. -->
     <FrameLayout
         android:id="@+id/diagnosticsOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/scrim"
+        android:background="@android:color/transparent"
         android:clickable="true"
         android:focusable="true"
         android:visibility="gone">
@@ -556,74 +654,90 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_marginStart="@dimen/screen_horizontal_padding"
-            android:layout_marginTop="40dp"
-            android:layout_marginEnd="@dimen/screen_horizontal_padding"
-            android:layout_marginBottom="40dp"
-            android:background="@drawable/panel_background"
-            android:orientation="vertical"
-            android:padding="28dp">
+            android:orientation="horizontal"
+            tools:ignore="UselessParent">
 
-            <TextView
-                android:id="@+id/diagnosticsTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/diagnostics_stream_title"
-                android:textColor="@color/text"
-                android:textSize="28sp"
-                android:textStyle="bold" />
+            <View
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.58" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="@string/diagnostics_subtitle"
-                android:textColor="@color/text_dim"
-                android:textSize="15sp" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="24dp"
+                android:layout_marginEnd="16dp"
+                android:layout_marginBottom="24dp"
+                android:layout_weight="0.42"
+                android:background="@drawable/overlay_panel_background"
+                android:orientation="vertical"
+                android:padding="20dp">
 
-            <ScrollView
-                android:id="@+id/diagnosticsScroll"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_marginTop="14dp"
-                android:layout_weight="1"
-                android:clipToPadding="false"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:paddingTop="4dp"
-                android:paddingBottom="4dp"
-                android:scrollbars="vertical">
-
-                <LinearLayout
+                <TextView
+                    android:id="@+id/diagnosticsTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical">
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/diagnostics_stream_title"
+                    android:textColor="@color/text"
+                    android:textSize="24sp"
+                    android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/diagnosticsEmpty"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:padding="12dp"
-                        android:text="@string/diagnostics_empty"
-                        android:textColor="@color/text_dim"
-                        android:textSize="18sp"
-                        android:visibility="gone" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/diagnostics_subtitle"
+                    android:textColor="@color/text_dim"
+                    android:textSize="14sp" />
+
+                <ScrollView
+                    android:id="@+id/diagnosticsScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginTop="12dp"
+                    android:layout_weight="1"
+                    android:clipToPadding="false"
+                    tools:ignore="NestedWeights"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp"
+                    android:scrollbars="vertical">
 
                     <LinearLayout
-                        android:id="@+id/diagnosticsList"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
-                </LinearLayout>
-            </ScrollView>
+                        android:orientation="vertical">
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="@string/diagnostics_hint"
-                android:textColor="@color/text_dim"
-                android:textSize="14sp" />
+                        <TextView
+                            android:id="@+id/diagnosticsEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:padding="12dp"
+                            android:text="@string/diagnostics_empty"
+                            android:textColor="@color/text_dim"
+                            android:textSize="18sp"
+                            android:visibility="gone" />
+
+                        <LinearLayout
+                            android:id="@+id/diagnosticsList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+                    </LinearLayout>
+                </ScrollView>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/diagnostics_hint"
+                    android:textColor="@color/text_dim"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
     </FrameLayout>
 

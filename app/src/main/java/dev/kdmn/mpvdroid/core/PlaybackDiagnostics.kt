@@ -51,14 +51,11 @@ interface DiagnosticPropertySource {
 object PlaybackDiagnosticsReader {
 
     private const val MAX_TEXT_LENGTH = 40
-    private const val MAX_DIMENSION = 16_384L
     private const val MAX_FPS = 1_000.0
     private const val MAX_SAMPLE_RATE = 768_000L
     private const val MAX_CHANNELS = 64L
     private const val MAX_SYNC_SECONDS = 3_600.0
     private const val MAX_CACHE_SECONDS = 86_400.0
-    private const val MAX_BITRATE = 100_000_000_000.0
-    private const val MAX_BYTE_RATE = 1_000_000_000_000L
     // Well above the 32-bit overflow point, but still a bounded sane count.
     private const val MAX_COUNTER = 1_000_000_000_000L
 
@@ -106,14 +103,13 @@ object PlaybackDiagnosticsReader {
         width: Long?,
         height: Long?,
     ) {
-        if (width == null || height == null) return
-        if (width !in 1..MAX_DIMENSION || height !in 1..MAX_DIMENSION) return
-        items.add(DiagnosticItem("Resolution", "${width}x$height"))
+        val value = PlaybackDiagnosticsFormatter.resolution(width, height) ?: return
+        items.add(DiagnosticItem("Resolution", value))
     }
 
     private fun addFps(items: MutableList<DiagnosticItem>, label: String, value: Double?) {
         if (value == null || !value.isFinite() || value <= 0.0 || value > MAX_FPS) return
-        items.add(DiagnosticItem(label, "${formatDecimal(value, 3)} fps"))
+        items.add(DiagnosticItem(label, "${PlaybackDiagnosticsFormatter.formatDecimal(value, 3)} fps"))
     }
 
     private fun addSampleRate(items: MutableList<DiagnosticItem>, value: Long?) {
@@ -135,7 +131,7 @@ object PlaybackDiagnosticsReader {
         if (abs(seconds) > MAX_SYNC_SECONDS) return
 
         val milliseconds = seconds * 1_000.0
-        val magnitude = formatDecimal(abs(milliseconds), 2)
+        val magnitude = PlaybackDiagnosticsFormatter.formatDecimal(abs(milliseconds), 2)
         val value = if (magnitude == "0") {
             "0 ms"
         } else {
@@ -152,7 +148,7 @@ object PlaybackDiagnosticsReader {
     ) {
         if (seconds == null || !seconds.isFinite()) return
         if (seconds < 0.0 || seconds > MAX_CACHE_SECONDS) return
-        items.add(DiagnosticItem(label, "${formatDecimal(seconds, 2)} s"))
+        items.add(DiagnosticItem(label, "${PlaybackDiagnosticsFormatter.formatDecimal(seconds, 2)} s"))
     }
 
     /**
@@ -177,18 +173,7 @@ object PlaybackDiagnosticsReader {
         label: String,
         bitsPerSecond: Double?,
     ) {
-        if (bitsPerSecond == null || !bitsPerSecond.isFinite()) return
-        if (bitsPerSecond <= 0.0 || bitsPerSecond > MAX_BITRATE) return
-
-        val value = when {
-            bitsPerSecond >= 1_000_000.0 ->
-                "${formatDecimal(bitsPerSecond / 1_000_000.0, 1)} Mbit/s"
-
-            bitsPerSecond >= 1_000.0 ->
-                "${formatDecimal(bitsPerSecond / 1_000.0, 0)} kbit/s"
-
-            else -> "${formatDecimal(bitsPerSecond, 0)} bit/s"
-        }
+        val value = PlaybackDiagnosticsFormatter.bitrate(bitsPerSecond) ?: return
         items.add(DiagnosticItem(label, value))
     }
 
@@ -197,18 +182,7 @@ object PlaybackDiagnosticsReader {
         label: String,
         bytesPerSecond: Double?,
     ) {
-        if (bytesPerSecond == null || !bytesPerSecond.isFinite()) return
-        if (bytesPerSecond < 0.0 || bytesPerSecond > MAX_BYTE_RATE.toDouble()) return
-
-        val value = when {
-            bytesPerSecond >= 1_048_576.0 ->
-                "${formatDecimal(bytesPerSecond / 1_048_576.0, 1)} MiB/s"
-
-            bytesPerSecond >= 1_024.0 ->
-                "${formatDecimal(bytesPerSecond / 1_024.0, 1)} KiB/s"
-
-            else -> "${formatDecimal(bytesPerSecond, 0)} B/s"
-        }
+        val value = PlaybackDiagnosticsFormatter.byteRate(bytesPerSecond) ?: return
         items.add(DiagnosticItem(label, value))
     }
 
@@ -234,9 +208,59 @@ object PlaybackDiagnosticsReader {
         }
         return trimmed.takeIf { allowed }
     }
+}
+
+/**
+ * Shared, bounded formatting for the full diagnostics overlay and the compact
+ * on-screen display.
+ *
+ * Missing, non-finite and out-of-range values return null so callers can omit
+ * the row or show their own "unavailable" marker instead of inventing a value.
+ */
+internal object PlaybackDiagnosticsFormatter {
+    private const val MAX_DIMENSION = 16_384L
+    private const val MAX_BITRATE = 100_000_000_000.0
+    private const val MAX_BYTE_RATE = 1_000_000_000_000L
+
+    fun resolution(width: Long?, height: Long?): String? {
+        if (width == null || height == null) return null
+        if (width !in 1..MAX_DIMENSION || height !in 1..MAX_DIMENSION) return null
+        return "${width}x$height"
+    }
+
+    fun bitrate(bitsPerSecond: Double?): String? {
+        if (bitsPerSecond == null || !bitsPerSecond.isFinite()) return null
+        if (bitsPerSecond <= 0.0 || bitsPerSecond > MAX_BITRATE) return null
+
+        return when {
+            bitsPerSecond >= 1_000_000.0 ->
+                "${formatDecimal(bitsPerSecond / 1_000_000.0, 1)} Mbit/s"
+
+            bitsPerSecond >= 1_000.0 ->
+                "${formatDecimal(bitsPerSecond / 1_000.0, 0)} kbit/s"
+
+            else -> "${formatDecimal(bitsPerSecond, 0)} bit/s"
+        }
+    }
+
+    /** Keeps existing diagnostics behavior: zero is formatted, negatives are not. */
+    fun byteRate(bytesPerSecond: Double?): String? {
+        if (bytesPerSecond == null || !bytesPerSecond.isFinite()) return null
+        if (bytesPerSecond < 0.0 || bytesPerSecond > MAX_BYTE_RATE.toDouble()) return null
+
+        return when {
+            bytesPerSecond >= 1_048_576.0 ->
+                "${formatDecimal(bytesPerSecond / 1_048_576.0, 1)} MiB/s"
+
+            bytesPerSecond >= 1_024.0 ->
+                "${formatDecimal(bytesPerSecond / 1_024.0, 1)} KiB/s"
+
+            else -> "${formatDecimal(bytesPerSecond, 0)} B/s"
+        }
+    }
 
     /** Locale-independent fixed formatting with trailing zeros trimmed. */
-    private fun formatDecimal(value: Double, fractionDigits: Int): String {
+    fun formatDecimal(value: Double, fractionDigits: Int): String {
         val fixed = String.format(Locale.ROOT, "%.${fractionDigits}f", value)
         if (!fixed.contains('.')) return fixed
         val trimmed = fixed.trimEnd('0').trimEnd('.')

@@ -5,38 +5,42 @@ A deliberately small Android TV wrapper around
 one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
-> **Status: latest build passed and installed; features still runtime unverified.**
-> The final playback-menu/diagnostics/seekbar build of debug assembly, unit tests
-> and lint reported `BUILD SUCCESSFUL` (61 tests passed, 0 failed, lint clean) on
-> 2026-12-01; see [docs/VERIFICATION.md](docs/VERIFICATION.md). The debug build
-> emits one APK per ABI instead of a universal APK. The final `armeabi-v7a`
-> artifact is 25,859,053 bytes with SHA-256
-> `430350FB1FBC23C343C9A7F18110414D56E343C11EC99E05B8481FDFED82F07C`.
-> That artifact was installed with `adb install -r` and launched to the
-> foreground on the 32-bit-only Chromecast (`sabrina`, Android 14/API 34,
-> `armeabi-v7a`), with data preserved. **No playback, menu, settings, seekbar,
-> track or remote behavior was tested**, and no logs, screenshots or preference
-> files were read. There is no recorded emulator run, so nothing here is a
-> runtime or distribution claim for any feature. See
-> [docs/TESTING.md](docs/TESTING.md) for the checks still to run.
+> **Status: implemented, built, installed and launched; runtime unverified.**
+> The latest build passed `./gradlew :app:testDebugUnitTest :app:lintDebug
+> :app:assembleDebug --no-daemon --rerun-tasks --console=plain` with 110 unit
+> tests passing, 0 failed, 0 skipped and lint 0 issues. Its `armeabi-v7a`
+> artifact is 25,900,513 bytes with SHA-256
+> `b856232835743d0947a7af5c262323c3810c15190b57512e7ce0c9aa67b5dcb3`; see
+> [docs/VERIFICATION.md](docs/VERIFICATION.md). It was installed with
+> `adb install -r` (data preserved) and launched to the foreground on the
+> 32-bit-only Chromecast (`sabrina`, Android 14/API 34, `armeabi-v7a`). **No UI,
+> control, playback or settings behavior was tested**, and no logs, screenshots
+> or preference files were read. All playback, menu, settings, seekbar, track,
+> grouping, overlay, picture, version and remote behavior remains unverified,
+> and the manual checks in [docs/TESTING.md](docs/TESTING.md) are still
+> unexecuted.
 
 ## Scope
 
-- Native Kotlin `Activity` using a `SurfaceView` for video and a `ListView` for
-  channels reported by mpv, plus shared preferences for the saved URL.
-- One saved URL field. No account system, database, EPG, recording, or custom
-  playlist parser.
+- Native Kotlin `Activity` using a `SurfaceView` for video and a right-side
+  channel browser overlay, plus shared preferences for the saved URL.
+- One saved URL field. No account system, database, EPG, recording, or full
+  playback playlist parser.
 - libmpv from the third-party Maven AAR `dev.jdtech.mpv:libmpv:1.1.0`, which
   bundles mpv 0.42.0 and FFmpeg. No NDK build and no mpv source modifications.
 - Direct HLS is handled by mpv/FFmpeg. A URL is not classified by its filename;
   one direct stream is opened per mpv load. Playlist/channel state is read from
   mpv's `playlist`-related properties after mpv has loaded the URL.
-- Channel grouping is **not supported**. The channel list is flat. This was
-  checked against the bundled mpv 0.42: its playlist loader
-  (`demux_playlist.c`) keeps only the `EXTINF` title and discards
-  `group-title`/`tvg-*` attributes and `#EXTGRP`, and the `playlist*`
-  properties expose no group name. No custom M3U/M3U8 parser was added to
-  recover grouping.
+- Playback remains mpv-canonical. The app still calls mpv `loadfile ... replace`
+  with the same URL, and mpv/FFmpeg still own protocol support, relative URL
+  resolution, HLS/demuxing and playlist loading. A separate, read-only HTTP GET
+  may fetch the same playlist once to recover display grouping; it never
+  supplies playback URLs and never replaces mpv's playlist or protocol handling.
+- Channel groups come from M3U `group-title` and `#EXTGRP` metadata through that
+  supplemental reader, because bundled mpv 0.42 exposes no group name. Matching
+  is exact against mpv's canonical playlist filenames; unmatched entries fall
+  back to `Ungrouped`. If metadata is unavailable or only partially fetched,
+  playback is unchanged and grouping degrades to `Ungrouped`.
 
 ## Playback behavior in source
 
@@ -47,16 +51,30 @@ and FFmpeg.
   arrives, reusing the normal error/retry UI.
 - Playlist labels are cached and rebuilt only when the entry count changes. The
   first build queries each entry's title and filename over JNI on the main
-  thread, so a very large playlist can stall the UI on first display. This is a
-  known source-level limitation, not a measured device result.
+  thread, so a very large playlist can stall the UI on first display. Raw
+  playlist filenames are read in memory for exact metadata matching only and are
+  never rendered or logged. This is a known source-level limitation, not a
+  measured device result.
+- Group metadata is fetched once per source generation on a dedicated
+  background thread and never blocks playback. A late result updates the
+  browser; a stale result after a source change is ignored. Failure, timeout,
+  size/redirect limits, a non-HTTP(S) URL or an HLS playlist all leave the mpv
+  entries visible as `Ungrouped`.
 - HTTPS verification stays enabled. If exporting the platform CA bundle fails,
   mpv gets `tls-verify=yes` without `tls-ca-file`, so the app fails closed.
+- The supplement uses only the platform `HttpsURLConnection` TLS verification:
+  no custom trust manager or hostname verifier, no request/response body logging,
+  no response cache and no app-supplied auth/cookie headers. See
+  [Security and privacy summary](#security-and-privacy-summary).
 - The saved URL is written with `SharedPreferences.commit()` so the write
   completes before playback starts.
 - API 33+ Back uses `OnBackInvokedCallback`; older APIs use `onBackPressed`.
-  Both call the same handler.
+  Both call the same handler. Back peels one layer at a time: side panel/menu
+  first, then the channel browser (which overlays the running video), then back
+  to the stream. The URL screen is entered only when no stream is loaded or the
+  user explicitly changes the URL.
 
-## TV playback controls (implemented; not runtime tested)
+## TV playback controls (implemented and built; runtime unverified)
 
 The player controls are app-side UI only: the published libmpv AAR, mpv itself
 and mpv's configuration stay unchanged. The app continues to set `config=no`,
@@ -72,7 +90,9 @@ code, font, image or Lua file is imported.
   visibility settings), plus Settings. It does not pause playback and does not
   repeat.
 - Up shows the bottom transport: play/pause, time display, -10 s / +10 s,
-  Tracks, Channels and Settings.
+  Tracks, Channels and Settings. These OSC buttons are **icon-only**; each has a
+  text `contentDescription` so a remote or TalkBack user is not dependent on the
+  glyph. The play/pause description changes with state.
 - Down is context-sensitive, not a single global hide. From the focused
   timeline it moves focus to the play/pause button row; from a focused
   transport button it hides the transport. Up from any transport button returns
@@ -80,9 +100,11 @@ code, font, image or Lua file is imported.
 - Down must not be consumed inside the menu: vertical D-pad movement there
   navigates the list.
 - Back moves one layer at a time: a track category returns to the menu root,
-  then closes the menu, then hides the transport. With nothing open it keeps the
-  existing flow: player -> channel list when channels exist (otherwise URL),
-  list -> URL, URL -> exit.
+  then closes the menu, then hides the transport or a side panel. With nothing
+  open, Back opens the right-side channel browser over the still-running video;
+  Back from the browser returns to that stream. It does not pause, reload or
+  replace the current stream. The URL screen is used only when no stream is
+  loaded (for example after a failure).
 - Track categories list Off, Auto and the tracks mpv actually reports, mark the
   current value, and show `No tracks reported by this stream` when a category is
   empty. The choice is per stream and is not persisted.
@@ -94,16 +116,45 @@ code, font, image or Lua file is imported.
 - The transport has no timed auto-hide; it is dismissed with Down from a
   focused transport button or with Back.
 
-These are source behavior descriptions, not evidence that any control works on
+These describe the built implementation, not evidence that any control works on
 a device. The focused runtime checks remain in
 [docs/TESTING.md](docs/TESTING.md).
 
-## Configurable menu, diagnostics and transport (implemented; not runtime tested)
+## Grouped channel browser (implemented and built; runtime unverified)
 
-This section covers the second UI pass included in the final 61-test build. It
-is implemented in source and compiled and the APK was installed and launched,
-but no menu or control interaction has been exercised on a device or remote, so
-none of the feature behavior here is a runtime claim.
+Grouping is **display metadata only**. Playback stays with mpv: the app still
+loads the original URL with `loadfile`/`replace`, and mpv/FFmpeg still decide
+protocol support, relative URLs, HLS and playlist semantics.
+
+- A supplemental reader performs one bounded HTTP(S) GET of the same source URL
+  and reads only M3U entry metadata: `group-title` attributes and `#EXTGRP`.
+  `tvg-*` attributes are not used. An HLS playlist (any `#EXT-X` line) is
+  ignored, because its URLs are segments, not channels.
+- Matching uses mpv's canonical `playlist/N/filename` text and the playlist
+  entry's URL exactly, including the protocol, query and credentials. Duplicate
+  URLs are matched by occurrence order, not by position across different URLs;
+  the reader never rewrites or replaces a playback URL.
+- If the fetch fails, is blocked, exceeds the size/redirect limits, or the
+  playlist has no usable metadata, every entry is shown as `Ungrouped`. A late
+  result updates the browser; a stale result after the source changes is
+  ignored. Playback never waits for this metadata.
+- The browser is a right-side panel over the still-running video, not a
+  full-screen replacement. Group headers are non-selectable; channel rows keep
+  their canonical mpv playlist index, so display grouping can never move
+  `playlist-pos`. Hidden groups disappear from the browser but remain in mpv's
+  playlist.
+- **Group visibility** is stored separately in `mpv_droid_groups`: a
+  `hidden_groups` string set plus an `ungrouped_visible` boolean. The approved
+  implementation stores plain, sanitized group labels (not hashes); it stores
+  no playlist contents, URLs or channel list. A real group named `Ungrouped`
+  cannot collide with the synthetic ungrouped section. Writes use `commit()`.
+  Settings lists every observed group plus the ungrouped toggle, and hiding a
+  group only removes it from the browser.
+
+## Configurable menu, diagnostics and transport (built; runtime unverified)
+
+This section covers the configurable-menu/diagnostics/seekbar pass included in
+the latest 110-test build. Its behavior is compiled but not runtime verified.
 
 - **Configurable playback menu.** Audio, Subtitles, Video, Channels, Stream
   information and Statistics can each be hidden from the playback menu. Each
@@ -117,24 +168,33 @@ none of the feature behavior here is a runtime claim.
 - **Settings is always reachable.** It opens from the URL screen before any
   stream is loaded, from the playback menu, and from a Settings button on the
   transport overlay. Back closes Settings and returns to where it was opened.
-- **Native Stream information / Statistics.** These are app-side windows, not
-  an mpv OSD or Lua script. They read a fixed whitelist of scalar mpv
-  properties: codecs, resolution, pixel format, frame rates, `hwdec-current`,
-  sample rate/channel count, and live counters such as A/V sync, frame drops,
-  cache duration/speed and bitrates. Stream information is a one-shot snapshot;
-  Statistics refreshes on a ticker while its window is open. Values are omitted
-  when missing, invalid or out of range instead of being guessed. They
-  deliberately do **not** show source URLs, paths, filenames, raw metadata,
-  tags or logs. CPU/GPU
-  utilisation, temperature and similar system statistics are **unavailable**:
-  the published libmpv AAR does not expose them, so there are no such rows.
-- **Transport polish.** Transport buttons gain vector icons plus text labels,
-  and the progress indicator becomes a focusable `SeekBar`. A focused seekbar
-  treats D-pad Left/Right as fixed -10 s/+10 s seeks; touch seeking maps the
-  drag position to the duration. Down from the focused timeline moves focus to
-  the play/pause button row; Down from a focused transport button hides the
-  transport, and Up from any button returns to the timeline. Focus is not
-  trapped at either end of the button row.
+- **Native Stream information / Statistics.** These are app-side side panels,
+  not an mpv OSD or Lua script. They occupy a translucent right-side panel over
+  the running video instead of covering it with a full-screen scrim. They read a
+  fixed whitelist of scalar mpv properties: codecs, resolution, pixel format,
+  frame rates, `hwdec-current`, sample rate/channel count, and live counters
+  such as A/V sync, frame drops, cache duration/speed and bitrates. Stream
+  information is a one-shot snapshot; Statistics refreshes on a ticker while
+  its panel is open. Values are omitted when missing, invalid or out of range
+  instead of being guessed. They deliberately do **not** show source URLs,
+  paths, filenames, raw metadata, tags or logs. CPU/GPU utilisation, temperature
+  and similar system statistics are **unavailable**: the published libmpv AAR
+  does not expose them, so there are no such rows.
+- **Compact live stats.** The transport has a compact two-line stats area for
+  resolution, video bitrate, audio bitrate and cache read rate. It reads only
+  `width`, `height`, `video-bitrate`, `audio-bitrate` and `cache-speed`, and
+  shows an unavailable marker instead of zero or a guess. Bitrates use mpv's
+  bit/s values (`bit/s`, `kbit/s`, `Mbit/s`), while cache read uses
+  `B/s`/`KiB/s`/`MiB/s`. Cache read is the mpv demuxer cache estimate, **not**
+  a measured network-throughput benchmark. The transport row is populated from
+  the live mpv values while visible.
+- **Transport polish.** Transport buttons are icon-only vector buttons with
+  accessible content descriptions, and the progress indicator becomes a
+  focusable `SeekBar`. A focused seekbar treats D-pad Left/Right as fixed
+  -10 s/+10 s seeks; touch seeking maps the drag position to the duration. Down
+  from the focused timeline moves focus to the play/pause button row; Down from
+  a focused transport button hides the transport, and Up from any button returns
+  to the timeline. Focus is not trapped at either end of the button row.
   The visual direction is inspired by mpv-osc-modern, but no mpv-osc-modern
   code, Lua script, font or image is imported. mpv itself is unchanged and
   still runs with `config=no`, `load-scripts=no` and `osc=no`; the new icons are
@@ -145,10 +205,45 @@ none of the feature behavior here is a runtime claim.
   hidden is kept pending and shown on the current screen instead of the hidden
   player. A Settings write that fails reverts the toggle and shows a Toast.
 
-The final build's 61 JVM unit tests include 13 for the diagnostics reader and
-6 for the settings enum/stable ids, in addition to the earlier 42. Manual
-runtime checks for all of the above remain unexecuted; see
-[docs/TESTING.md](docs/TESTING.md).
+The latest build ran **110 unit tests, 0 failed**, adding pure JVM coverage for
+the grouping parser/matcher/layout, browser rows, compact stats, component
+versions and picture settings to the earlier menu/diagnostics/seekbar suites.
+The historical 61-test build remains recorded separately in
+[docs/VERIFICATION.md](docs/VERIFICATION.md). Manual runtime checks for all of
+the above remain unexecuted; see [docs/TESTING.md](docs/TESTING.md).
+
+## Picture settings and component versions (implemented and built; runtime unverified)
+
+Both areas are wired into the activity and are included in the latest 110-test
+build. They have not been exercised on a device.
+
+- **Aspect.** `Auto` writes mpv `video-aspect-override=no`, preserving mpv's
+  normal detection. The fixed choices are `16:9`, `4:3`, `21:9` and `1:1`. The
+  deprecated mpv `-1` value is deliberately not offered.
+- **Scaling.** `Fit` keeps aspect and disables panscan; `Fill (crop)` keeps
+  aspect and uses `panscan=1` to crop the overflow; `Stretch` disables
+  `keepaspect`; `Original pixels` sets `video-unscaled=yes`. `video-unscaled`
+  itself disables panscan, so Original sets panscan to 0.
+- **Zoom.** Presets are 100%, 125%, 150% and 200%, converted to mpv's
+  `video-zoom` log2 value. No arbitrary or out-of-range zoom is written.
+- `PictureSettings.properties()` emits only those five documented scalar
+  properties. The store keeps three stable enum ids in the dedicated
+  `mpv_droid_picture` file and uses `commit()`. Unknown or malformed persisted
+  values fall back independently to the mpv defaults (Auto, Fit, 100%).
+- **Reset picture** removes only this store's aspect/scale/zoom keys, so it
+  restores the picture defaults without touching the saved URL, menu visibility
+  or group preferences.
+- Saved picture choices load at startup and are applied when the player starts
+  and again after each `FILELOADED` event, because mpv's picture properties are
+  per loaded file.
+- **Component versions.** The URL screen has a bounded versions section. Its
+  static inventory mirrors [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)
+  for the bundled `libmpv` 1.1.0 AAR; it is not read from the device or network.
+  Only the app's own `versionName` and the documented runtime `mpv-version` and
+  `ffmpeg-version` properties may replace their rows. Other component versions
+  keep the bundled static value instead of being invented. Unsafe, URL-like or
+  path-like runtime strings are rejected. The versions section is a bounded
+  scroll list, with the app version row first, followed by the component rows.
 
 ## Android configuration
 
@@ -170,7 +265,21 @@ recorded debug build. See [docs/BUILD.md](docs/BUILD.md) and
 ## Security and privacy summary
 
 - The source URL can contain access tokens. It is stored in private app shared
-  preferences; the preferences are **not encrypted**.
+  preferences; the preferences are **not encrypted**. The group preference file
+  stores only hidden group labels and the ungrouped-visibility flag, not
+  playlist contents or URLs. Picture settings store only three enum ids.
+- The supplemental grouping GET is a second request to the same provider host.
+  It may count against a provider's rate limit, concurrency or connection
+  quota, and the provider can see the device IP plus the Java `HttpURLConnection`
+  default User-Agent, which can differ from mpv/FFmpeg's User-Agent. Some
+  providers block or throttle non-player clients; the result is then
+  `Ungrouped`, not a playback failure. The app does not retry in a loop.
+- The grouping fetch sends no app-supplied authorization, token or cookie
+  header, uses no response cache, keeps the bounded body in memory only and
+  logs no URL, redirect target, response body or exception text. Redirects are
+  followed only to `http(s)` and capped at five. TLS uses the platform
+  `HttpsURLConnection` verification with no custom trust manager or hostname
+  verifier; this is source behavior, not a runtime TLS claim.
 - The source manifest declares `allowBackup="false"`, with
   `fullBackupContent="@xml/backup_rules"` and
   `dataExtractionRules="@xml/data_extraction_rules"`. Both rule files exclude
@@ -240,19 +349,19 @@ adb shell getprop ro.product.cpu.abilist
 
 The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `armeabi-v7a,armeabi`, so its installable artifact is
-`app-armeabi-v7a-debug.apk`. The earlier 42-test version of that artifact was
-installed and launched to the foreground there; the latest build has not been
-installed. No remote or player-control test has been run. Installing the wrong
-APK is not gracefully handled by Android: it can fail with
-`INSTALL_FAILED_NO_MATCHING_ABIS`.
+`app-armeabi-v7a-debug.apk`. The latest 110-test artifact was installed with
+`adb install -r` (data preserved) and launched to the foreground there; no
+remote or player-control test was run. The earlier 61-test deployment remains
+historical. Installing the wrong APK is not gracefully handled by Android: it can
+fail with `INSTALL_FAILED_NO_MATCHING_ABIS`.
 
 Convenience copies in the repository root use unambiguous names:
 `mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. They are
-from an earlier split build, not the latest incremental build, and were not
-overwritten. Use the files under `app/build/outputs/apk/debug/` for the latest
-build. The older `mpv-droid-debug.apk` in the root is the
-**historical universal** all-four-ABI build (110.6 MiB); it is obsolete and must
-not be shipped as a current artifact.
+from an earlier split build, not from the latest 110-test build, and were not
+overwritten. Use the files under `app/build/outputs/apk/debug/` only after
+matching their identity to the recorded latest build. The older
+`mpv-droid-debug.apk` in the root is the **historical universal** all-four-ABI
+build (110.6 MiB); it is obsolete and must not be shipped as a current artifact.
 
 Choose one path:
 
@@ -287,9 +396,12 @@ fi
 The JVM unit tests cover the pure helpers (`CaPem`, `ChannelLabels`,
 `UrlValidator`, the `PlaybackControls` models for center-press timing, track
 lists and time formatting, plus `ContextMenuFeatures` and
-`PlaybackDiagnostics`); they do **not** load the Android `libmpv` library,
-exercise the UI, or prove long-press, focus, diagnostics or track behavior on a
-device. The latest build ran 61 tests (0 failed). The fixture tests and server
+`PlaybackDiagnostics`), and the latest build adds pure tests for the grouping
+parser/matcher/layout, browser rows, compact stats, component-version safety and
+picture settings/store. They do **not** load the Android `libmpv` library,
+exercise the UI, or prove long-press, focus, grouping, diagnostics, picture or
+track behavior on a device. The latest build ran 110 tests (0 failed); the
+historical 61-test result is recorded separately. The fixture tests and server
 do not require ffmpeg.
 
 The emulator path requires KVM and an actually listed Android TV x86_64 system

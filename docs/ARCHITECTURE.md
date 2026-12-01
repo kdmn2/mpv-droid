@@ -1,13 +1,12 @@
 # Architecture
 
-> Status: current source design. The latest incremental build (configurable
-> menu, native diagnostics, focusable seekbar) reported `BUILD SUCCESSFUL` with
-> 61 tests, 0 failed and clean lint; see [VERIFICATION.md](VERIFICATION.md).
-> Those features are implemented and compiled but have **not** been run on a
-> device. Earlier, a 42-test feature APK was installed and launched to the
-> foreground on a 32-bit-only Chromecast, with no remote, overlay, track or
-> playback behavior exercised. No build is evidence that any runtime control
-> works.
+> Status: implemented and built; runtime unverified. The latest debug build
+> (grouped channel browser, right-side overlays, compact stats, picture settings,
+> component versions and icon-only transport) reported `BUILD SUCCESSFUL` with
+> 110 tests, 0 failed and clean lint; see [VERIFICATION.md](VERIFICATION.md).
+> **That build has not been installed or launched on a device.** The earlier
+> 61-test install/foreground launch is historical and does not cover it. None of
+> the behavior described here is a runtime claim.
 
 ## Shape
 
@@ -16,9 +15,11 @@ A single-screen Android TV app:
 - Kotlin, plain Android SDK. No Compose, no web view, no service stack.
 - One `Activity` owns the UI and libmpv lifecycle.
 - A `SurfaceView` provides the video surface to libmpv.
-- A `ListView` presents playlist/channel entries once mpv reports them.
-- Shared preferences hold the single saved source URL. There is no database and
-  no second credential store.
+- A right-side channel browser overlay presents grouped playlist/channel
+  entries once mpv reports them; the video keeps playing underneath.
+- Shared preferences hold the single saved source URL. Separate private files
+  hold menu visibility, group visibility, and three picture enum ids. There is
+  no database and no second credential store.
 
 This is intentionally a thin wrapper. It does not implement a player UI beyond
 what is needed for TV remote operation, error display and retry.
@@ -108,6 +109,12 @@ a device. The system-CA bundle is refreshed on the next app process start.
 6. End-of-file and error events drive the error/retry state. Retry reissues the
    load rather than reparsing anything in Kotlin.
 
+Playback stays mpv-canonical: the app still calls `loadfile ... replace` with the
+same URL, and mpv/FFmpeg still own protocol support, relative URL resolution,
+HLS/demuxing and playlist loading. A separate read-only HTTP GET may fetch the
+same playlist once to recover display-only group metadata; it never supplies a
+playback URL and never replaces mpv's playlist, parser or protocol handling.
+
 ### Playback control details
 
 - `keep-open=always` is set. The app never auto-advances the playlist: EOF
@@ -145,8 +152,11 @@ Key handling while the player screen is shown is implemented in
 - **Down:** hide the transport when it is visible. Down is not consumed while
   the menu is open, because that menu needs vertical D-pad navigation.
 - **Back:** close one layer at a time. A track category returns to the menu
-  root; the root menu closes next; then the transport hides; only then does the
-  existing player -> channel list (or URL) -> URL -> exit flow apply.
+  root; the root menu, a side panel, or the channel browser closes next; then
+  the transport hides. With nothing open, Back opens the right-side channel
+  browser over the still-running video, and Back from the browser returns to
+  that stream without pausing, reloading or replacing it. The URL screen applies
+  only when no stream is loaded.
 
 The menu is stream-scoped. Audio, Subtitle and Video categories list Off, Auto
 and the tracks mpv actually reports, mark the current value, and show a
@@ -171,7 +181,7 @@ behavior is implemented in source but has not been verified at runtime.
 ### Configurable playback-menu visibility (implemented; not runtime verified)
 
 The app uses a user-selectable subset of playback-menu entries. This is included
-in the final 61-test build; it is implemented and compiled, but not runtime
+in the latest 110-test build; it is implemented and compiled, but not runtime
 verified.
 
 - `core/ContextMenuFeatures.kt` defines `ContextMenuFeature` with the stable
@@ -232,7 +242,7 @@ Privacy and safety invariants are part of the implementation:
   verification.
 - `PlaybackDiagnosticsTest` (13 tests) exercises the whitelist, omission of
   missing/invalid values and rejection of unsafe text, and is part of the
-  61-test build.
+  latest 110-test build.
 
 ### Transport polish (implemented; not runtime verified)
 
@@ -258,18 +268,52 @@ imported; the icons are app vector drawables and add no dependency.
   exception to "Down hides the transport". Horizontal focus between the first
   and last buttons wraps, so D-pad focus is not trapped at an edge. Short OK
   still activates only the focused transport button.
-- Labels: each icon button also carries a text label and a content description
-  for the seek position/actions, so large-screen legibility and remote-only
-  operation do not depend on the icon alone. All of this is implemented but has
-  not been verified on a TV or with TalkBack.
+- Accessibility: transport buttons are icon-only vector buttons. Each sets a
+  text `contentDescription`, including a play/pause description that changes
+  with state, and the seekbar exposes a position/seek description. A remote or
+  TalkBack user therefore does not depend on the glyph. This is implemented but
+  has not been verified on a TV or with TalkBack.
+
+### Compact stats, picture settings and component versions (built; runtime unverified)
+
+These are app-side models and stores wired into the activity in the latest
+110-test build. They have not been exercised on a device.
+
+- **Compact stats.** A two-line transport readout shows resolution, video
+  bitrate, audio bitrate and mpv cache read rate from exactly `width`, `height`,
+  `video-bitrate`, `audio-bitrate` and `cache-speed`. Missing, non-finite, zero
+  or out-of-range values render as an unavailable marker, never zero or a guess.
+  Bitrates use mpv bit/s units (`bit/s`, `kbit/s`, `Mbit/s`); cache read uses
+  `B/s`/`KiB/s`/`MiB/s` and is the demuxer cache estimate, **not** a measured
+  network-throughput benchmark.
+- **Picture settings.** `PictureAspect` is `Auto` (`video-aspect-override=no`),
+  `16:9`, `4:3`, `21:9` or `1:1`. `PictureScale` is `Fit` (aspect on, panscan
+  0), `Fill (crop)` (aspect on, `panscan=1`), `Stretch` (`keepaspect=no`) or
+  `Original pixels` (`video-unscaled=yes`). `PictureZoom` is 100/125/150/200%
+  written as mpv's log2 `video-zoom`; no arbitrary or out-of-range zoom is
+  offered. `PictureSettings.properties()` emits only those five documented
+  scalar properties. `PictureSettingsStore` keeps three stable ids in the
+  private `mpv_droid_picture` file with `commit()`; unknown values fall back
+  independently to Auto/Fit/100%. Saved choices load at startup and are applied
+  when the player starts and again after each `FILELOADED` event. Reset picture
+  removes only those keys, so the saved URL, menu visibility and group
+  preferences are preserved.
+- **Component versions.** The URL screen has a bounded static inventory that
+  mirrors [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for the bundled
+  libmpv 1.1.0 AAR. It is not read from the device or network. Only the app
+  package `versionName` and the documented runtime `mpv-version`/`ffmpeg-version`
+  scalar strings may replace their rows; unsafe, URL-like, path-like, control or
+  overlong values are rejected, and every other row keeps the pinned bundled
+  value instead of being invented. The list is a bounded scroll area: the app
+  version row comes first, followed by the component rows.
 
 ### Lifecycle, focus and error handling
 
-- `onStop` keeps the Settings, diagnostics, context-menu and transport panels in
-  place, but stops their timers, cancels any pending center-press timing, and
-  pauses playback so audio does not continue off-screen. `onResume` restores
-  focus to the topmost visible layer and restarts only the tickers that layer
-  needs.
+- `onStop` keeps the Settings, channel browser, diagnostics, context-menu and
+  transport panels in place, but stops their timers, cancels any pending
+  center-press timing, and pauses playback so audio does not continue
+  off-screen. `onResume` restores focus to the topmost visible layer and
+  restarts only the tickers that layer needs.
 - Focus priority is explicit: player loading/error, then Settings, diagnostics,
   context menu, transport, and finally the underlying URL/list/player screen.
   Hidden views are never focused.
@@ -282,38 +326,54 @@ imported; the icons are app vector drawables and add no dependency.
   and a short Toast reports the failed save, rather than leaving the UI showing a
   preference that was not stored.
 
-This logic is compiled into the final build but has not been verified at
+This logic is implemented in the latest build but has not been verified at
 runtime.
 
-### Playlist grouping limitation
+### Channel grouping (supplemental metadata only)
 
-Channel groups are not supported, and this is a deliberate result of checking
-the bundled mpv rather than an overlooked feature:
+Bundled mpv 0.42 keeps only the `EXTINF` title and exposes no group name through
+its `playlist*` properties. Grouping is therefore recovered as **display
+metadata only**; it is not a playback parser and does not replace mpv:
 
-- mpv 0.42's `demux_playlist.c` reads only the `EXTINF` title for each entry.
-  It discards `group-title`/`tvg-*` attributes and `#EXTGRP`, and mpv exposes no
-  group name through its `playlist*` properties.
-- The app therefore renders a flat channel list from mpv's playlist entries.
-  It does not add a group column, group navigation or group filtering.
-- No custom M3U/M3U8 parser was added to recover grouping. Adding one would
-  duplicate mpv's playlist semantics, which this project explicitly avoids.
+- Playback is unchanged. The app still calls mpv `loadfile ... replace` with the
+  original URL; mpv/FFmpeg still own protocol support, relative URL resolution,
+  HLS/demuxing and playlist loading. The metadata reader never supplies a
+  playback URL, rewrites the playlist or changes `playlist-pos`.
+- `PlaylistGroupLoader` performs one bounded HTTP(S) GET of the same source URL
+  on a dedicated background executor and reads only M3U entry metadata:
+  `group-title` attributes and `#EXTGRP`. `tvg-*` attributes are not used. An
+  HLS playlist (any `#EXT-X` line) is ignored, because its URLs are segments,
+  not channels.
+- Matching is exact against mpv's canonical `playlist/N/filename` text and the
+  entry URL, including protocol, query and credentials. Duplicate URLs are
+  matched by occurrence order, not across different URLs. Unmatched entries are
+  shown as `Ungrouped`.
+- Limits are a 5 MiB body and five redirects, HTTP(S) only. TLS is the platform
+  `HttpsURLConnection` verification with no custom trust manager, hostname
+  verifier, response cache or app-supplied auth/cookie header. URLs, redirect
+  targets, bodies and exception text are never logged, and no playlist contents
+  are cached or saved.
+- The GET is a second request to the same provider host. It may count against a
+  provider rate limit, and the provider sees the device IP plus the Java
+  `HttpURLConnection` default User-Agent, which can differ from mpv/FFmpeg's.
+  Some providers block or throttle non-player clients; the result is then
+  `Ungrouped`, not a playback failure. There is no retry loop.
+- Failure, timeout, a non-HTTP(S) URL, an over-limit response, missing metadata
+  or an HLS source all leave the mpv entries visible as `Ungrouped`. A late
+  result updates the browser; a stale result after a source change is ignored.
+  Playback never waits for this metadata.
+- `GroupSettingsStore` keeps `hidden_groups` and `ungrouped_visible` in the
+  dedicated private `mpv_droid_groups` preferences using `commit()`. It stores
+  plain, sanitized group labels (not hashes) only; it stores no URLs, playlist
+  contents or channel list. Storing human-readable group names in the private
+  preference file was explicitly approved by the user. Hidden groups stay in
+  mpv's playlist and only affect the browser; Settings is always reachable for
+  hide-all recovery.
 
-To display groups, a future change would need an external metadata source or a
-parser with its own tests; neither exists in this tree.
-
-### No production playlist parser
-
-There is deliberately no custom M3U/M3U8 parser in production code:
-
-- mpv performs playlist loading, relative URL resolution, EXTINF handling and
-  HLS demuxing.
-- The app may display metadata that mpv reports, but it must not parse playlist
-  files itself.
-- The local fixture server and its tests are test infrastructure only. Their
-  small synthetic playlists must not be copied into the app as a parser.
-
-This keeps behavior consistent with mpv and avoids a second, divergent
-implementation of playlist semantics.
+The local fixture server and its tests remain test infrastructure only; its
+synthetic playlists are not a production parser. mpv still performs playback
+playlist loading, so there is no second playback implementation to diverge from
+mpv.
 
 ## ABI and packaging
 
@@ -354,12 +414,14 @@ The app is designed for a D-pad, not touch:
 
 - Focus is visible on the URL field, list, play/retry controls, transport and
   track menus.
-- On the list screen, up/down moves through channels and center selects. In the
-  player, Up/Down show and hide the transport overlay, short OK toggles pause,
-  and long OK opens the track menu as described above.
-- Back closes the topmost overlay or menu first, then follows the existing
-  path: player -> channel list when channels exist (otherwise URL), list ->
-  URL, URL -> exit.
+- In the channel browser, up/down moves through group sections and channels and
+  center selects; the video continues underneath. In the player, Up/Down show
+  and hide the transport overlay, short OK toggles pause, and long OK opens the
+  track menu as described above.
+- Back closes the topmost overlay, side panel or menu first. With nothing open,
+  Back opens the channel browser over the running stream, and Back from the
+  browser returns to that stream. The URL screen applies only when no stream is
+  loaded; Back there exits.
 - An error state exposes a focusable retry action, and a stream with no
   selectable tracks shows a clear state rather than a broken menu.
 
@@ -369,6 +431,18 @@ registration path has **not** been runtime tested. Remote focus, overlay and
 menu navigation, long-press timing, Back layering, track switching and retry
 focus must be exercised with `adb shell input keyevent ...` and with the actual
 remote/Chromecast after the app is built. See [TESTING.md](TESTING.md).
+
+### Known source limitations
+
+- First playlist display reads `playlist/<index>/title` and
+  `playlist/<index>/filename` over JNI on the main thread for every entry, so a
+  very large channel list can jank or stall first display.
+- The supplemental group GET is attempted for any validated HTTP(S) source even
+  when mpv ultimately treats it as a direct/non-playlist stream. It is bounded
+  (5 MiB, five redirects) and never blocks playback.
+- The browser is available after a stream has loaded. If the player has no
+  loaded stream after a failure, Back opens the URL screen rather than the
+  browser.
 
 ## Failure modes
 
@@ -381,6 +455,8 @@ libmpv and the network can fail in ways the wrapper cannot prevent:
 - unsupported codecs or HLS variants
 - HTTPS certificate verification failure, including when the platform CA export
   cannot be written
+- group-metadata fetch failure, which degrades the browser to `Ungrouped` but
+  does not affect playback
 - device ABI mismatch (native library will not load)
 
 The wrapper should surface a concise error and a retry path without crashing or

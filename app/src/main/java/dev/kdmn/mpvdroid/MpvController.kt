@@ -5,10 +5,15 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import dev.jdtech.mpv.MPVLib
+import dev.kdmn.mpvdroid.core.CompactPlaybackStats
+import dev.kdmn.mpvdroid.core.CompactPlaybackStatsReader
+import dev.kdmn.mpvdroid.core.ComponentVersion
+import dev.kdmn.mpvdroid.core.ComponentVersions
 import dev.kdmn.mpvdroid.core.DiagnosticPropertySource
 import dev.kdmn.mpvdroid.core.PlaybackDiagnostics
 import dev.kdmn.mpvdroid.core.PlaybackDiagnosticsReader
 import dev.kdmn.mpvdroid.core.PlaybackStatus
+import dev.kdmn.mpvdroid.core.PictureSettings
 import dev.kdmn.mpvdroid.core.TrackInfo
 import dev.kdmn.mpvdroid.core.TrackKind
 import dev.kdmn.mpvdroid.core.TrackListReader
@@ -221,6 +226,29 @@ class MpvController(
         return PlaylistSnapshot(currentIndex, labels)
     }
 
+    /**
+     * Returns the raw playlist filenames in playlist order.
+     *
+     * Values are exactly what mpv exposes as `playlist/N/filename`, including
+     * the protocol, query string and any userinfo. They are intended only for
+     * in-memory metadata matching and must never be logged or rendered. A
+     * missing property becomes an empty string so indices stay aligned with
+     * [readPlaylist].
+     */
+    fun readPlaylistUrls(): List<String> {
+        val library = mpv
+        if (!started || released || library == null) return emptyList()
+
+        val count = library.getPropertyInt("playlist-count") ?: 0
+        if (count <= 0) return emptyList()
+
+        val urls = ArrayList<String>(count)
+        for (index in 0 until count) {
+            urls.add(library.getPropertyString("playlist/$index/filename") ?: "")
+        }
+        return urls
+    }
+
     fun isPaused(): Boolean {
         val library = mpv
         if (!started || released || library == null) return false
@@ -295,6 +323,36 @@ class MpvController(
     }
 
     /**
+     * Reads only the five mpv properties needed by the compact on-screen
+     * display: width, height, video-bitrate, audio-bitrate and cache-speed.
+     *
+     * This intentionally does not call [readDiagnostics]; the compact display
+     * is polled while visible and should not cross JNI for unrelated fields.
+     */
+    fun readCompactPlaybackStats(): CompactPlaybackStats {
+        val library = mpv
+        if (!started || released || library == null) {
+            return CompactPlaybackStats.unavailable()
+        }
+
+        return try {
+            val source = object : DiagnosticPropertySource {
+                override fun string(name: String): String? =
+                    library.getPropertyString(name)
+
+                override fun double(name: String): Double? =
+                    library.getPropertyDouble(name)
+
+                override fun long(name: String): Long? =
+                    library.getPropertyInt(name)?.toLong()
+            }
+            CompactPlaybackStatsReader.read(source)
+        } catch (_: Throwable) {
+            CompactPlaybackStats.unavailable()
+        }
+    }
+
+    /**
      * Reads the current track list once, only when a menu is opened. The
      * property source caps `track-list/count` so a bad count cannot make the
      * bounded loop read endlessly.
@@ -344,6 +402,59 @@ class MpvController(
             true
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    /**
+     * Applies the fixed picture properties derived from [settings].
+     *
+     * Only the five documented mpv properties in [PICTURE_PROPERTIES] are ever
+     * written, and only with values matching each property's fixed shape. The
+     * controller does not store the settings: the UI reapplies them after start
+     * and after each file-loaded event.
+     *
+     * Does nothing if mpv is not started; a property write that fails is
+     * ignored so one unsupported property cannot abort the others.
+     */
+    fun applyPictureSettings(settings: PictureSettings) {
+        val library = mpv
+        if (!started || released || library == null) return
+
+        for ((property, value) in settings.properties()) {
+            if (property !in PICTURE_PROPERTIES) continue
+            if (!isPictureValue(property, value)) continue
+            runCatching { library.setPropertyString(property, value) }
+        }
+    }
+
+    /**
+     * Returns the app version followed by the bundled component inventory.
+     *
+     * Safe to call before [start] or after a failed start: runtime values are
+     * then absent and the static bundled build versions are returned. Only the
+     * documented scalar properties `mpv-version` and `ffmpeg-version` are read;
+     * no file, URL, configuration or log is touched.
+     */
+    fun readComponentVersions(): List<ComponentVersion> {
+        val runtime = runCatching {
+            val library = mpv
+            if (!started || released || library == null) {
+                null to null
+            } else {
+                library.getPropertyString("mpv-version") to
+                    library.getPropertyString("ffmpeg-version")
+            }
+        }.getOrDefault(null to null)
+
+        val appVersion = runCatching {
+            appContext.packageManager
+                .getPackageInfo(appContext.packageName, 0)
+                .versionName
+        }.getOrNull()
+
+        return buildList {
+            add(ComponentVersions.app(appVersion))
+            addAll(ComponentVersions.withRuntime(runtime.first, runtime.second))
         }
     }
 
@@ -536,9 +647,48 @@ class MpvController(
         return value.all { it in '0'..'9' }
     }
 
+    /**
+     * Allows only the value shapes produced by [PictureSettings]: a no/ratio
+     * aspect, yes/no booleans, a 0..1 panscan, and a bounded finite zoom.
+     */
+    private fun isPictureValue(property: String, value: String): Boolean {
+        if (value.isEmpty() || value.length > MAX_PICTURE_VALUE_LENGTH) return false
+        return when (property) {
+            "video-aspect-override" ->
+                value == "no" || ASPECT_VALUE.matches(value)
+
+            "keepaspect" -> value == "yes" || value == "no"
+
+            "video-unscaled" ->
+                value == "yes" || value == "no" || value == "downscale-only"
+
+            "panscan" -> {
+                val number = value.toDoubleOrNull() ?: return false
+                number.isFinite() && number in 0.0..1.0
+            }
+
+            "video-zoom" -> {
+                val number = value.toDoubleOrNull() ?: return false
+                number.isFinite() && number in -20.0..20.0
+            }
+
+            else -> false
+        }
+    }
+
     private companion object {
         const val HW_CODECS = "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1"
         const val LOAD_TIMEOUT_MS = 30_000L
         const val MAX_TRACK_READS = 64
+        const val MAX_PICTURE_VALUE_LENGTH = 32
+
+        val PICTURE_PROPERTIES = setOf(
+            "video-aspect-override",
+            "keepaspect",
+            "panscan",
+            "video-unscaled",
+            "video-zoom",
+        )
+        val ASPECT_VALUE = Regex("\\d{1,3}:\\d{1,3}")
     }
 }

@@ -30,15 +30,16 @@
         <item name="android:background">@drawable/transport_button_background</item>
         <item name="android:textColor">@color/transport_button_text</item>
         <item name="android:drawableTint">@color/transport_button_text</item>
-        <item name="android:drawablePadding">4dp</item>
+        <item name="android:drawablePadding">0dp</item>
+        <item name="android:gravity">center</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">13sp</item>
         <item name="android:minHeight">64dp</item>
-        <item name="android:minWidth">0dp</item>
-        <item name="android:paddingStart">4dp</item>
-        <item name="android:paddingTop">6dp</item>
-        <item name="android:paddingEnd">4dp</item>
-        <item name="android:paddingBottom">6dp</item>
+        <item name="android:minWidth">48dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
         <item name="android:stateListAnimator">@animator/transport_button_focus</item>
     </style>
 </resources>

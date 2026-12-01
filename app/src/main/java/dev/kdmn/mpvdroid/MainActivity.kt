@@ -14,6 +14,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
@@ -34,8 +35,19 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.jdtech.mpv.MPVLib
 import dev.kdmn.mpvdroid.core.CenterPressTracker
+import dev.kdmn.mpvdroid.core.ChannelBrowserRow
+import dev.kdmn.mpvdroid.core.ChannelBrowserRowMapper
+import dev.kdmn.mpvdroid.core.ChannelBrowserRows
+import dev.kdmn.mpvdroid.core.ComponentVersion
+import dev.kdmn.mpvdroid.core.ComponentVersions
 import dev.kdmn.mpvdroid.core.ContextMenuFeature
 import dev.kdmn.mpvdroid.core.PlaybackStatus
+import dev.kdmn.mpvdroid.core.PictureAspect
+import dev.kdmn.mpvdroid.core.PictureScale
+import dev.kdmn.mpvdroid.core.PictureSettings
+import dev.kdmn.mpvdroid.core.PictureZoom
+import dev.kdmn.mpvdroid.core.PlaylistGroupMatcher
+import dev.kdmn.mpvdroid.core.PlaylistGroupMetadata
 import dev.kdmn.mpvdroid.core.TimeFormat
 import dev.kdmn.mpvdroid.core.TrackChoice
 import dev.kdmn.mpvdroid.core.TrackInfo
@@ -50,27 +62,35 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private lateinit var savedUrls: SavedUrlStore
     private lateinit var menuSettings: MenuSettingsStore
+    private lateinit var groupSettings: GroupSettingsStore
+    private lateinit var pictureStore: PictureSettingsStore
+    private var currentPicture: PictureSettings = PictureSettings.DEFAULT
 
     private lateinit var urlScreen: ScrollView
-    private lateinit var listScreen: LinearLayout
     private lateinit var playerScreen: FrameLayout
     private lateinit var urlInput: EditText
     private lateinit var urlError: TextView
     private lateinit var openButton: Button
     private lateinit var urlSettingsButton: Button
+    private lateinit var versionsSummary: TextView
+    private lateinit var versionsScroll: ScrollView
+    private lateinit var versionsList: LinearLayout
+    private lateinit var browserOverlay: FrameLayout
     private lateinit var listHeader: TextView
     private lateinit var channelList: ListView
     private lateinit var emptyMessage: TextView
+    private lateinit var browserSettingsButton: Button
     private lateinit var playerInputLayer: View
     private lateinit var playerOverlay: FrameLayout
     private lateinit var playerProgress: ProgressBar
     private lateinit var playerMessage: TextView
     private lateinit var retryButton: Button
     private lateinit var editButton: Button
-    private lateinit var channelAdapter: ArrayAdapter<String>
+    private lateinit var channelAdapter: ChannelBrowserAdapter
 
     private lateinit var transportOverlay: LinearLayout
     private lateinit var transportTitle: TextView
+    private lateinit var transportStats: TextView
     private lateinit var transportPosition: TextView
     private lateinit var transportDuration: TextView
     private lateinit var transportProgress: SeekBar
@@ -99,15 +119,26 @@ class MainActivity : Activity(), MpvController.Listener {
     private var playerAvailable = false
     private var screen = Screen.URL
     private var channels: List<String> = emptyList()
+    private var playlistUrls: List<String> = emptyList()
+    private var groupAssignments: List<String?> = emptyList()
+    private var browserRows: ChannelBrowserRows = ChannelBrowserRows.EMPTY
     private var currentIndex = -1
-    private var lastFocusedChannel = 0
+    private var lastFocusedCanonical = 0
     private var currentUrl: String? = null
+    private var streamLoaded = false
     private var pausedForLifecycle = false
     private var destroyed = false
 
+    // Group metadata is fetched once per source generation and never blocks
+    // playback. A stale callback is ignored after the source changes.
+    private var groupMetadata: PlaylistGroupMetadata? = null
+    private var groupLoadUrl: String? = null
+    private var groupGeneration = 0
+    private var groupLoader: PlaylistGroupLoader? = null
+
     private enum class MenuLevel { MAIN, CATEGORY }
 
-    private enum class SettingsReturn { URL, TRANSPORT, MENU }
+    private enum class SettingsReturn { URL, TRANSPORT, MENU, BROWSER }
 
     private enum class DiagnosticsMode { STREAM_INFORMATION, STATISTICS }
 
@@ -201,16 +232,15 @@ class MainActivity : Activity(), MpvController.Listener {
         bindViews()
         savedUrls = SavedUrlStore(this)
         menuSettings = MenuSettingsStore(this)
-        buildSettingsRows()
+        groupSettings = GroupSettingsStore(this)
+        pictureStore = PictureSettingsStore(this)
+        currentPicture = pictureStore.load()
 
-        channelAdapter = ArrayAdapter(
-            this,
-            R.layout.item_channel,
-            android.R.id.text1,
-            mutableListOf(),
-        )
+        channelAdapter = ChannelBrowserAdapter(this)
         channelList.adapter = channelAdapter
-        channelList.setOnItemClickListener { _, _, position, _ -> selectChannel(position) }
+        channelList.setOnItemClickListener { _, _, position, _ ->
+            browserRows.canonicalAt(position)?.let(::selectChannel)
+        }
         channelList.setOnItemSelectedListener(object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
                 parent: AdapterView<*>?,
@@ -218,11 +248,14 @@ class MainActivity : Activity(), MpvController.Listener {
                 position: Int,
                 id: Long,
             ) {
-                if (position >= 0) lastFocusedChannel = position
+                onBrowserRowSelected(position)
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         })
+        browserSettingsButton.setOnClickListener {
+            openSettings(SettingsReturn.BROWSER)
+        }
 
         urlInput.setText(savedUrls.load())
         urlInput.setOnEditorActionListener { _, actionId, _ ->
@@ -290,6 +323,8 @@ class MainActivity : Activity(), MpvController.Listener {
             openButton.isEnabled = false
         }
 
+        applyPictureSettings(currentPicture)
+        populateVersions()
         listenToSurfaceIfAvailable()
         showScreen(Screen.URL)
         registerBackCallback()
@@ -314,15 +349,19 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun bindViews() {
         urlScreen = findViewById(R.id.urlScreen)
-        listScreen = findViewById(R.id.listScreen)
         playerScreen = findViewById(R.id.playerScreen)
         urlInput = findViewById(R.id.urlInput)
         urlError = findViewById(R.id.urlError)
         openButton = findViewById(R.id.openButton)
         urlSettingsButton = findViewById(R.id.urlSettingsButton)
+        versionsSummary = findViewById(R.id.versionsSummary)
+        versionsScroll = findViewById(R.id.versionsScroll)
+        versionsList = findViewById(R.id.versionsList)
+        browserOverlay = findViewById(R.id.browserOverlay)
         listHeader = findViewById(R.id.listHeader)
         channelList = findViewById(R.id.channelList)
         emptyMessage = findViewById(R.id.emptyMessage)
+        browserSettingsButton = findViewById(R.id.browserSettingsButton)
         playerInputLayer = findViewById(R.id.playerInputLayer)
         playerOverlay = findViewById(R.id.playerOverlay)
         playerProgress = findViewById(R.id.playerProgress)
@@ -332,6 +371,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
         transportOverlay = findViewById(R.id.transportOverlay)
         transportTitle = findViewById(R.id.transportTitle)
+        transportStats = findViewById(R.id.transportStats)
         transportPosition = findViewById(R.id.transportPosition)
         transportDuration = findViewById(R.id.transportDuration)
         transportProgress = findViewById(R.id.transportProgress)
@@ -372,9 +412,9 @@ class MainActivity : Activity(), MpvController.Listener {
         super.onStart()
         if (pausedForLifecycle) {
             pausedForLifecycle = false
-            // Only resume if the player is the visible screen; returning to the
-            // URL screen must never start audio in the background.
-            if (screen == Screen.PLAYER) controller?.play()
+            // Resume only while the player surface is visible. The channel
+            // browser overlays that same surface, so browsing does not pause.
+            if (playerSurfaceVisible()) controller?.play()
         }
     }
 
@@ -410,6 +450,9 @@ class MainActivity : Activity(), MpvController.Listener {
         destroyed = true
         uiHandler.removeCallbacksAndMessages(null)
         unregisterBackCallback()
+        cancelGroupLoad()
+        groupLoader?.close()
+        groupLoader = null
         findViewById<SurfaceView>(R.id.surfaceView).holder.removeCallback(surfaceCallback)
         controller?.release()
         controller = null
@@ -448,12 +491,21 @@ class MainActivity : Activity(), MpvController.Listener {
         }
 
         when (screen) {
+            // Open the browser over the still-running video. Only a player
+            // with no loaded stream (for example after a failure) falls back
+            // to the URL screen.
             Screen.PLAYER -> {
-                controller?.pause()
-                // With a single stream there is no meaningful channel list.
-                showScreen(if (channels.isEmpty()) Screen.URL else Screen.LIST)
+                if (streamLoaded) openBrowser() else showScreen(Screen.URL)
             }
-            Screen.LIST -> showScreen(Screen.URL)
+            // Back from the browser returns to the stream it was overlaying;
+            // it never pauses or reopens the URL when a stream is loaded.
+            Screen.LIST -> {
+                if (streamLoaded) {
+                    showScreen(Screen.PLAYER)
+                } else {
+                    showScreen(Screen.URL)
+                }
+            }
             Screen.URL -> finish()
         }
     }
@@ -638,13 +690,18 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun startPlayback(url: String) {
         currentUrl = url
         channels = emptyList()
+        playlistUrls = emptyList()
+        groupAssignments = emptyList()
+        browserRows = ChannelBrowserRows.EMPTY
         currentIndex = -1
-        lastFocusedChannel = 0
+        lastFocusedCanonical = 0
+        streamLoaded = false
         clearPendingPlaybackState()
 
         showScreen(Screen.PLAYER)
         showPlayerLoading(R.string.loading_stream)
         controller?.load(url)
+        loadGroupMetadata(url)
     }
 
     private fun retryCurrent() {
@@ -663,24 +720,29 @@ class MainActivity : Activity(), MpvController.Listener {
         focusUrlInput()
     }
 
-    private fun selectChannel(position: Int) {
-        val player = controller ?: return
-        if (position !in channels.indices) return
+    /** Explicit "Change URL" path; ordinary Back must never land here. */
+    private fun changeUrl() {
+        editUrl()
+    }
 
-        when (player.selectChannel(position)) {
+    private fun selectChannel(canonicalIndex: Int) {
+        val player = controller ?: return
+        if (canonicalIndex !in channels.indices) return
+
+        when (player.selectChannel(canonicalIndex)) {
             MpvController.SelectionResult.UNAVAILABLE -> {
                 showScreen(Screen.LIST)
             }
             MpvController.SelectionResult.ALREADY_CURRENT -> {
-                currentIndex = position
-                lastFocusedChannel = position
+                currentIndex = canonicalIndex
+                lastFocusedCanonical = canonicalIndex
                 clearPendingPlaybackState()
                 showScreen(Screen.PLAYER)
                 hidePlayerOverlay()
             }
             MpvController.SelectionResult.STARTED -> {
-                currentIndex = position
-                lastFocusedChannel = position
+                currentIndex = canonicalIndex
+                lastFocusedCanonical = canonicalIndex
                 showScreen(Screen.PLAYER)
                 showPlayerLoading(R.string.loading_channel)
             }
@@ -693,13 +755,14 @@ class MainActivity : Activity(), MpvController.Listener {
         // Every screen transition drops transport, menus and their timers.
         hidePlayerControls()
 
-        // Leaving the player must not leave audio running behind the URL or
-        // list screen.
-        if (target != Screen.PLAYER) controller?.pause()
+        // Leaving the player surface must not leave audio running behind the
+        // URL screen. The browser (LIST) is an overlay on that surface, so it
+        // never pauses playback.
+        if (target == Screen.URL) controller?.pause()
 
         urlScreen.visibility = if (target == Screen.URL) View.VISIBLE else View.GONE
-        listScreen.visibility = if (target == Screen.LIST) View.VISIBLE else View.GONE
-        playerScreen.visibility = if (target == Screen.PLAYER) View.VISIBLE else View.GONE
+        playerScreen.visibility = if (target == Screen.URL) View.GONE else View.VISIBLE
+        browserOverlay.visibility = if (target == Screen.LIST) View.VISIBLE else View.GONE
 
         if (target != Screen.URL) hideKeyboard()
 
@@ -736,7 +799,8 @@ class MainActivity : Activity(), MpvController.Listener {
             settingsOverlay.visibility == View.VISIBLE -> focusSettingsRow()
             diagnosticsOverlay.visibility == View.VISIBLE -> diagnosticsScroll.requestFocus()
             contextOverlay.visibility == View.VISIBLE -> contextList.requestFocus()
-            transportOverlay.visibility == View.VISIBLE -> focusTransportControl()
+            screen == Screen.PLAYER && transportOverlay.visibility == View.VISIBLE ->
+                focusTransportControl()
             else -> when (screen) {
                 Screen.URL -> focusUrlInput()
                 Screen.LIST -> restoreListSelection()
@@ -745,14 +809,31 @@ class MainActivity : Activity(), MpvController.Listener {
         }
     }
 
+    private fun playerSurfaceVisible(): Boolean =
+        screen == Screen.PLAYER || screen == Screen.LIST
+
     private fun focusSettingsRow() {
         val count = settingsList.childCount
         if (count == 0) {
             settingsOverlay.requestFocus()
             return
         }
-        val index = lastSettingsFocusIndex.coerceIn(0, count - 1)
-        settingsList.getChildAt(index)?.requestFocus()
+        val start = lastSettingsFocusIndex.coerceIn(0, count - 1)
+        for (index in start until count) {
+            val child = settingsList.getChildAt(index)
+            if (child.isFocusable) {
+                child.requestFocus()
+                return
+            }
+        }
+        for (index in start - 1 downTo 0) {
+            val child = settingsList.getChildAt(index)
+            if (child.isFocusable) {
+                child.requestFocus()
+                return
+            }
+        }
+        settingsOverlay.requestFocus()
     }
 
     private fun focusTransportControl() {
@@ -777,25 +858,71 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun restoreListSelection() {
-        if (channels.isEmpty()) {
-            emptyMessage.requestFocus()
+        if (browserRows.channelCount == 0) {
+            if (isBrowserTopmost()) emptyMessage.requestFocus()
             return
         }
 
-        val target = when {
-            currentIndex in channels.indices -> currentIndex
-            else -> lastFocusedChannel.coerceIn(0, channels.lastIndex)
-        }
-        lastFocusedChannel = target
-        channelList.setItemChecked(target, true)
-        channelList.setSelection(target)
-        channelList.requestFocus()
+        // Select the playing channel when its group is visible. If the user
+        // asked to hide the group that is currently playing, keep the stream
+        // untouched and merely land focus on a visible row.
+        val display = browserRows.displayOf(currentIndex)
+            ?: browserRows.displayOf(lastFocusedCanonical)
+            ?: browserRows.firstChannelDisplay()
+            ?: return
+        val canonical = browserRows.canonicalAt(display) ?: return
+        lastFocusedCanonical = canonical
+        channelList.setItemChecked(display, true)
+        channelList.setSelection(display)
+        if (isBrowserTopmost()) channelList.requestFocus()
     }
 
+    private fun onBrowserRowSelected(position: Int) {
+        when (val row = browserRows.rowAt(position)) {
+            is ChannelBrowserRow.Channel -> lastFocusedCanonical = row.canonicalIndex
+            is ChannelBrowserRow.GroupHeader -> {
+                // Headers are disabled, but some platforms still move the
+                // selector onto them. Continue to the nearest channel row.
+                val target = browserRows.channelDisplayAtOrAfter(position)
+                    ?: browserRows.channelDisplayAtOrBefore(position)
+                if (target != null && target != position) {
+                    channelList.post {
+                        if (!destroyed &&
+                            screen == Screen.LIST &&
+                            channelList.selectedItemPosition == position
+                        ) {
+                            channelList.setSelection(target)
+                        }
+                    }
+                } else if (browserRows.channelCount == 0) {
+                    emptyMessage.requestFocus()
+                }
+            }
+            null -> Unit
+        }
+    }
+
+    private fun isBrowserTopmost(): Boolean =
+        !destroyed &&
+            screen == Screen.LIST &&
+            settingsOverlay.visibility != View.VISIBLE &&
+            diagnosticsOverlay.visibility != View.VISIBLE &&
+            contextOverlay.visibility != View.VISIBLE &&
+            transportOverlay.visibility != View.VISIBLE
+
     private fun refreshChannels() {
-        val snapshot = controller?.readPlaylist() ?: return
+        val player = controller ?: return
+        val snapshot = player.readPlaylist()
         channels = snapshot.labels
         currentIndex = snapshot.currentIndex
+        // Raw URLs stay in memory for metadata matching only. They are never
+        // rendered or logged.
+        playlistUrls = try {
+            player.readPlaylistUrls()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        recomputeGroups()
 
         if (screen == Screen.LIST) {
             applyChannelsToAdapter()
@@ -803,21 +930,125 @@ class MainActivity : Activity(), MpvController.Listener {
         }
     }
 
+    private fun recomputeGroups() {
+        val metadata = groupMetadata
+        val matched = if (metadata == null || playlistUrls.isEmpty()) {
+            emptyList()
+        } else {
+            try {
+                PlaylistGroupMatcher.groupsFor(playlistUrls, metadata)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+        groupAssignments = List(channels.size) { index -> matched.getOrNull(index) }
+    }
+
     private fun applyChannelsToAdapter() {
-        listHeader.text = if (channels.isEmpty()) {
+        val hiddenGroups = groupSettings.hiddenGroups()
+        browserRows = ChannelBrowserRowMapper.build(
+            labels = channels,
+            groups = groupAssignments,
+            isGroupVisible = { group ->
+                if (group == null) {
+                    groupSettings.isUngroupedVisible()
+                } else {
+                    group !in hiddenGroups
+                }
+            },
+        )
+
+        listHeader.text = if (browserRows.channelCount == 0) {
             getString(R.string.channels_header)
         } else {
-            getString(R.string.channels_header_count, channels.size)
+            getString(R.string.channels_header_count, browserRows.channelCount)
         }
 
-        channelList.visibility = if (channels.isEmpty()) View.GONE else View.VISIBLE
-        emptyMessage.visibility = if (channels.isEmpty()) View.VISIBLE else View.GONE
+        val hasChannels = browserRows.channelCount > 0
+        channelList.visibility = if (hasChannels) View.VISIBLE else View.GONE
+        emptyMessage.visibility = if (hasChannels) View.GONE else View.VISIBLE
+        if (!hasChannels) {
+            emptyMessage.setText(
+                if (channels.isEmpty()) R.string.channels_empty else R.string.channels_all_hidden,
+            )
+        }
 
-        channelAdapter.setNotifyOnChange(false)
-        channelAdapter.clear()
-        channelAdapter.addAll(channels)
-        channelAdapter.notifyDataSetChanged()
-        channelAdapter.setNotifyOnChange(true)
+        channelAdapter.submit(browserRows)
+    }
+
+    private fun openBrowser() {
+        if (destroyed) return
+        if (!streamLoaded) {
+            showScreen(Screen.URL)
+            return
+        }
+        hidePlayerControls()
+        refreshChannels()
+        showScreen(Screen.LIST)
+    }
+
+    // --- Group metadata -----------------------------------------------------
+
+    private fun loadGroupMetadata(url: String) {
+        cancelGroupLoad()
+        groupMetadata = null
+        groupAssignments = emptyList()
+        groupLoadUrl = url
+        val generation = groupGeneration
+
+        if (!isHttpUrl(url)) {
+            onGroupsUpdated()
+            return
+        }
+
+        val loader = groupLoader ?: PlaylistGroupLoader().also { groupLoader = it }
+        loader.load(url) { metadata ->
+            uiHandler.post {
+                if (destroyed ||
+                    generation != groupGeneration ||
+                    groupLoadUrl != url
+                ) {
+                    return@post
+                }
+                groupMetadata = metadata
+                recomputeGroups()
+                onGroupsUpdated()
+            }
+        }
+    }
+
+    private fun cancelGroupLoad() {
+        groupGeneration++
+        groupLoadUrl = null
+        groupMetadata = null
+        groupLoader?.cancel()
+    }
+
+    private fun onGroupsUpdated() {
+        if (settingsOverlay.visibility == View.VISIBLE) {
+            rebuildSettingsPreservingFocus()
+        }
+        if (screen == Screen.LIST) {
+            applyChannelsToAdapter()
+            restoreListSelection()
+        }
+    }
+
+    private fun observedGroupNames(): List<String> {
+        val ordered = LinkedHashSet<String>()
+        groupAssignments.forEach { group ->
+            group?.takeIf { it.isNotBlank() }?.let(ordered::add)
+        }
+        groupSettings.hiddenGroups()
+            .filter { it.isNotBlank() && it !in ordered }
+            .sorted()
+            .forEach(ordered::add)
+        return ordered.toList()
+    }
+
+    private fun isHttpUrl(raw: String): Boolean {
+        val value = raw.trim().lowercase()
+        return value.startsWith("http://") || value.startsWith("https://")
     }
 
     private fun showPlayerLoading(messageRes: Int) {
@@ -906,6 +1137,7 @@ class MainActivity : Activity(), MpvController.Listener {
         val title = channels.getOrNull(currentIndex)
             ?: getString(R.string.transport_title_default)
         if (transportTitle.text != title) transportTitle.text = title
+        updateCompactStats()
 
         transportPosition.text = TimeFormat.clock(status.positionSeconds)
         transportDuration.text = TimeFormat.clock(status.durationSeconds)
@@ -941,20 +1173,47 @@ class MainActivity : Activity(), MpvController.Listener {
         )
     }
 
+    private fun updateCompactStats() {
+        val stats = try {
+            controller?.readCompactPlaybackStats()
+        } catch (_: Throwable) {
+            null
+        }
+        val missing = getString(R.string.stats_unavailable)
+        val text = if (stats == null) {
+            missing
+        } else {
+            val parts = ArrayList<String>(4)
+            fun isKnown(value: String): Boolean = value.isNotBlank() && value != missing
+            fun addRaw(value: String) {
+                if (isKnown(value)) parts.add(value)
+            }
+            fun addPrefixed(formatRes: Int, value: String) {
+                if (isKnown(value)) parts.add(getString(formatRes, value))
+            }
+            addRaw(stats.resolution)
+            addPrefixed(R.string.stats_compact_video, stats.videoBitrate)
+            addPrefixed(R.string.stats_compact_audio, stats.audioBitrate)
+            addPrefixed(R.string.stats_compact_transfer, stats.transferSpeed)
+            if (parts.isEmpty()) missing else parts.joinToString(" · ")
+        }
+        if (transportStats.text != text) transportStats.text = text
+        transportStats.contentDescription = getString(R.string.transport_stats_description)
+    }
+
     private fun updatePlayPause(paused: Boolean) {
-        playPauseButton.setText(
-            if (paused) R.string.transport_play else R.string.transport_pause,
-        )
         playPauseButton.setCompoundDrawablesWithIntrinsicBounds(
             0,
             if (paused) R.drawable.ic_play else R.drawable.ic_pause,
             0,
             0,
         )
-        playPauseButton.contentDescription = getString(
+        val description = getString(
             if (paused) R.string.transport_play_description
             else R.string.transport_pause_description,
         )
+        playPauseButton.contentDescription = description
+        playPauseButton.tooltipText = description
     }
 
     /** The fixed ±10 s timeline step; seeking stays no-op when unseekable. */
@@ -966,9 +1225,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun openChannelsFromPlayer() {
         if (destroyed || screen != Screen.PLAYER) return
-        if (channels.isEmpty()) refreshChannels()
-        hidePlayerControls()
-        showScreen(Screen.LIST)
+        openBrowser()
     }
 
     private fun showTrackMenu() {
@@ -1061,6 +1318,11 @@ class MainActivity : Activity(), MpvController.Listener {
         rows.add(
             MenuRow(getString(R.string.menu_settings)) {
                 openSettings(SettingsReturn.MENU)
+            },
+        )
+        rows.add(
+            MenuRow(getString(R.string.menu_change_url)) {
+                changeUrl()
             },
         )
         return rows
@@ -1181,49 +1443,231 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun buildSettingsRows() {
         settingsList.removeAllViews()
-        ContextMenuFeature.entries.forEachIndexed { index, feature ->
-            val checkBox = CheckBox(this).apply {
-                text = getString(featureLabelRes(feature))
-                isChecked = menuSettings.isVisible(feature)
-                background = getDrawable(R.drawable.settings_row_background)
-                buttonTintList = ColorStateList.valueOf(getColor(R.color.accent))
-                setTextColor(getColor(R.color.text))
-                textSize = 19f
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                isFocusable = true
-                isFocusableInTouchMode = true
-                minHeight = dp(64)
-                setPadding(dp(18), dp(8), dp(18), dp(8))
-                stateListAnimator = AnimatorInflater.loadStateListAnimator(
-                    this@MainActivity,
-                    R.animator.transport_button_focus,
-                )
-                setOnFocusChangeListener { _, hasFocus ->
-                    if (hasFocus) lastSettingsFocusIndex = index
-                }
-            }
-            var listener: CompoundButton.OnCheckedChangeListener? = null
-            listener = CompoundButton.OnCheckedChangeListener { button, checked ->
-                if (!menuSettings.setVisible(feature, checked)) {
-                    // Keep the row honest if the preference write failed and
-                    // tell the user instead of silently undoing the toggle.
-                    button.setOnCheckedChangeListener(null)
-                    button.isChecked = !checked
-                    button.setOnCheckedChangeListener(listener)
-                    Toast.makeText(
-                        this@MainActivity,
-                        R.string.settings_save_failed,
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            }
-            checkBox.setOnCheckedChangeListener(listener)
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+
+        addSettingsSection(R.string.settings_section_menu)
+        ContextMenuFeature.entries.forEach { feature ->
+            addSettingsCheckBox(
+                label = getString(featureLabelRes(feature)),
+                checked = menuSettings.isVisible(feature),
+                onSave = { checked -> menuSettings.setVisible(feature, checked) },
             )
-            params.bottomMargin = dp(6)
-            settingsList.addView(checkBox, params)
+        }
+
+        addSettingsSection(R.string.settings_section_picture)
+        addSettingsButton(getString(R.string.picture_aspect_button, currentPicture.aspect.label)) {
+            showPictureAspectDialog()
+        }
+        addSettingsButton(getString(R.string.picture_scale_button, currentPicture.scale.label)) {
+            showPictureScaleDialog()
+        }
+        addSettingsButton(getString(R.string.picture_zoom_button, currentPicture.zoom.label)) {
+            showPictureZoomDialog()
+        }
+        addSettingsButton(getString(R.string.picture_reset)) {
+            resetPictureSettings()
+        }
+
+        addSettingsSection(R.string.settings_section_groups)
+        addSettingsCheckBox(
+            label = getString(R.string.settings_group_ungrouped),
+            checked = groupSettings.isUngroupedVisible(),
+            onSave = { checked -> groupSettings.setUngroupedVisible(checked) },
+            onSaved = { onGroupVisibilityChanged() },
+        )
+
+        val groups = observedGroupNames()
+        if (groups.isEmpty()) {
+            addSettingsInfo(R.string.settings_groups_none)
+        } else {
+            val hidden = groupSettings.hiddenGroups()
+            groups.forEach { group ->
+                addSettingsCheckBox(
+                    label = group,
+                    checked = group !in hidden,
+                    onSave = { checked -> groupSettings.setVisible(group, checked) },
+                    onSaved = { onGroupVisibilityChanged() },
+                )
+            }
+        }
+        addSettingsInfo(R.string.settings_groups_hint)
+    }
+
+    private fun addSettingsSection(titleRes: Int) {
+        val title = TextView(this).apply {
+            setText(titleRes)
+            setTextColor(getColor(R.color.accent))
+            textSize = 15f
+            isFocusable = false
+            setPadding(dp(6), dp(14), dp(6), dp(4))
+        }
+        settingsList.addView(title)
+    }
+
+    private fun addSettingsInfo(textRes: Int) {
+        val info = TextView(this).apply {
+            setText(textRes)
+            setTextColor(getColor(R.color.text_dim))
+            textSize = 14f
+            isFocusable = false
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        settingsList.addView(info)
+    }
+
+    private fun addSettingsCheckBox(
+        label: String,
+        checked: Boolean,
+        onSave: (Boolean) -> Boolean,
+        onSaved: () -> Unit = {},
+    ) {
+        val checkBox = CheckBox(this).apply {
+            text = label
+            isChecked = checked
+            background = getDrawable(R.drawable.settings_row_background)
+            buttonTintList = ColorStateList.valueOf(getColor(R.color.accent))
+            setTextColor(getColor(R.color.text))
+            textSize = 19f
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isFocusableInTouchMode = true
+            minHeight = dp(64)
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            stateListAnimator = AnimatorInflater.loadStateListAnimator(
+                this@MainActivity,
+                R.animator.transport_button_focus,
+            )
+            setOnFocusChangeListener { view, hasFocus ->
+                if (hasFocus) lastSettingsFocusIndex = settingsList.indexOfChild(view)
+            }
+        }
+        var listener: CompoundButton.OnCheckedChangeListener? = null
+        listener = CompoundButton.OnCheckedChangeListener { button, value ->
+            if (!onSave(value)) {
+                // Keep the row honest if the preference write failed and tell
+                // the user instead of silently undoing the toggle.
+                button.setOnCheckedChangeListener(null)
+                button.isChecked = !value
+                button.setOnCheckedChangeListener(listener)
+                Toast.makeText(
+                    this@MainActivity,
+                    R.string.settings_save_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                onSaved()
+            }
+        }
+        checkBox.setOnCheckedChangeListener(listener)
+        settingsList.addView(checkBox, settingsRowParams())
+    }
+
+    private fun addSettingsButton(label: String, action: () -> Unit) {
+        val button = Button(this).apply {
+            text = label
+            background = getDrawable(R.drawable.settings_row_background)
+            setTextColor(getColor(R.color.text))
+            isAllCaps = false
+            textSize = 18f
+            gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+            isFocusable = true
+            isFocusableInTouchMode = true
+            minHeight = dp(64)
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            stateListAnimator = AnimatorInflater.loadStateListAnimator(
+                this@MainActivity,
+                R.animator.transport_button_focus,
+            )
+            setOnFocusChangeListener { view, hasFocus ->
+                if (hasFocus) lastSettingsFocusIndex = settingsList.indexOfChild(view)
+            }
+            setOnClickListener { action() }
+        }
+        settingsList.addView(button, settingsRowParams())
+    }
+
+    private fun settingsRowParams(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            bottomMargin = dp(6)
+        }
+
+    private fun onGroupVisibilityChanged() {
+        if (screen != Screen.LIST) return
+        applyChannelsToAdapter()
+        restoreListSelection()
+    }
+
+    private fun rebuildSettingsPreservingFocus() {
+        val index = lastSettingsFocusIndex
+        buildSettingsRows()
+        lastSettingsFocusIndex = index
+        settingsList.post { focusSettingsRow() }
+    }
+
+    private fun showPictureAspectDialog() {
+        val options = PictureAspect.entries
+        PictureSettingsDialog.showChoice(
+            activity = this,
+            titleRes = R.string.picture_aspect_title,
+            labels = options.map { it.label },
+            checkedIndex = options.indexOf(currentPicture.aspect),
+        ) { index ->
+            updatePictureSettings(currentPicture.copy(aspect = options[index]))
+        }
+    }
+
+    private fun showPictureScaleDialog() {
+        val options = PictureScale.entries
+        PictureSettingsDialog.showChoice(
+            activity = this,
+            titleRes = R.string.picture_scale_title,
+            labels = options.map { it.label },
+            checkedIndex = options.indexOf(currentPicture.scale),
+        ) { index ->
+            updatePictureSettings(currentPicture.copy(scale = options[index]))
+        }
+    }
+
+    private fun showPictureZoomDialog() {
+        val options = PictureZoom.entries
+        PictureSettingsDialog.showChoice(
+            activity = this,
+            titleRes = R.string.picture_zoom_title,
+            labels = options.map { it.label },
+            checkedIndex = options.indexOf(currentPicture.zoom),
+        ) { index ->
+            updatePictureSettings(currentPicture.copy(zoom = options[index]))
+        }
+    }
+
+    private fun updatePictureSettings(updated: PictureSettings) {
+        if (!pictureStore.save(updated)) {
+            Toast.makeText(this, R.string.settings_save_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        currentPicture = updated
+        applyPictureSettings(currentPicture)
+        rebuildSettingsPreservingFocus()
+    }
+
+    private fun resetPictureSettings() {
+        if (!pictureStore.reset()) {
+            Toast.makeText(this, R.string.settings_save_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        currentPicture = PictureSettings.DEFAULT
+        applyPictureSettings(currentPicture)
+        rebuildSettingsPreservingFocus()
+    }
+
+    private fun applyPictureSettings(settings: PictureSettings) {
+        try {
+            controller?.applyPictureSettings(settings)
+        } catch (_: Throwable) {
+            // Saving still succeeded; the next successful player start will
+            // apply it again. Never surface a raw controller error.
         }
     }
 
@@ -1242,6 +1686,7 @@ class MainActivity : Activity(), MpvController.Listener {
         settingsReturn = returnTo
         cancelCenterPress()
         hideKeyboard()
+        buildSettingsRows()
         settingsOverlay.visibility = View.VISIBLE
         settingsOverlay.post {
             if (destroyed || settingsOverlay.visibility != View.VISIBLE) return@post
@@ -1263,6 +1708,8 @@ class MainActivity : Activity(), MpvController.Listener {
                 transportOverlay.visibility == View.VISIBLE -> {
                 settingsButton.requestFocus()
             }
+            settingsReturn == SettingsReturn.BROWSER && screen == Screen.LIST ->
+                restoreListSelection()
             screen == Screen.URL -> urlSettingsButton.requestFocus()
             else -> requestTopmostFocus()
         }
@@ -1356,6 +1803,60 @@ class MainActivity : Activity(), MpvController.Listener {
         uiHandler.removeCallbacks(diagnosticsTicker)
     }
 
+    private fun populateVersions() {
+        versionsList.removeAllViews()
+
+        val appVersion = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (_: Throwable) {
+            null
+        } ?: ComponentVersions.UNAVAILABLE
+        val appRow = ComponentVersion(ComponentVersions.APP_NAME, appVersion)
+
+        val controllerComponents = try {
+            controller?.readComponentVersions()
+                ?.filter { it.name != ComponentVersions.APP_NAME }
+                .orEmpty()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val components = controllerComponents.ifEmpty {
+            try {
+                ComponentVersions.bundled()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+        versionsSummary.text = getString(
+            R.string.versions_summary,
+            appVersion,
+            components.size,
+        )
+        addVersionRow(appRow, emphasized = true)
+        components.forEach { addVersionRow(it, emphasized = false) }
+
+        val rows = components.size + 1
+        versionsScroll.layoutParams = versionsScroll.layoutParams.apply {
+            height = if (rows <= MAX_VISIBLE_VERSION_ROWS) {
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            } else {
+                dp(VERSIONS_MAX_HEIGHT_DP)
+            }
+        }
+    }
+
+    private fun addVersionRow(component: ComponentVersion, emphasized: Boolean) {
+        val row = TextView(this).apply {
+            text = getString(R.string.versions_row_format, component.name, component.version)
+            setTextColor(getColor(if (emphasized) R.color.text else R.color.text_dim))
+            textSize = 14f
+            minHeight = dp(30)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        versionsList.addView(row)
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     private fun showUrlError(messageRes: Int) {
@@ -1371,6 +1872,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     override fun onFileLoaded() {
         if (destroyed) return
+        streamLoaded = false
         refreshChannels()
 
         // playlist-count == 0 means mpv did not produce anything playable.
@@ -1379,6 +1881,10 @@ class MainActivity : Activity(), MpvController.Listener {
             handlePlayerFailure(R.string.channels_empty)
             return
         }
+        streamLoaded = true
+        // mpv applies the fixed picture properties per loaded file; reapply
+        // the saved choice here as the controller contract expects.
+        applyPictureSettings(currentPicture)
         clearPendingPlaybackState()
         hidePlayerOverlay()
     }
@@ -1412,6 +1918,7 @@ class MainActivity : Activity(), MpvController.Listener {
      * of manipulating the hidden player or stealing focus.
      */
     private fun handlePlayerFailure(messageRes: Int) {
+        streamLoaded = false
         if (screen == Screen.PLAYER) {
             showPlayerFailure(messageRes)
             return
@@ -1455,5 +1962,7 @@ class MainActivity : Activity(), MpvController.Listener {
         const val SEEK_MAX = 1000
         const val TRANSPORT_TICK_MS = 500L
         const val DIAGNOSTICS_TICK_MS = 1000L
+        const val MAX_VISIBLE_VERSION_ROWS = 4
+        const val VERSIONS_MAX_HEIGHT_DP = 132
     }
 }

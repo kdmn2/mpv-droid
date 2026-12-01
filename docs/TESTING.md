@@ -1,27 +1,30 @@
 # Testing and manual checklist
 
-> **Build verification passed; manual/runtime checks remain unexecuted.** The
-> final incremental build reported a successful debug build with per-ABI split
-> APKs, 61 passing unit tests, 0 failed and clean lint, built 2026-12-01; see
-> [VERIFICATION.md](VERIFICATION.md). That final build was installed with
-> `adb install -r` (data preserved) and launched to the foreground on the
-> 32-bit-only Chromecast (`sabrina`, Android 14/API 34, `armeabi-v7a`), but no
-> playback, menu, settings, seekbar, track or remote check has been run, and no
-> logs or screenshots were read. Leave the manual result fields blank until a
-> check is actually executed. Do not record fixture-server results as Android
-> tests.
+> **Implemented, built, installed and launched; runtime unverified.** The latest
+> build passed `BUILD SUCCESSFUL` with **110 unit tests, 0 failed, 0 skipped and
+> lint 0 issues** on 2026-12-01; see [VERIFICATION.md](VERIFICATION.md). Its
+> `armeabi-v7a` artifact is 25,900,513 bytes with SHA-256
+> `b856232835743d0947a7af5c262323c3810c15190b57512e7ce0c9aa67b5dcb3`. It was
+> installed with `adb install -r` (data preserved) and launched to the
+> foreground on the 32-bit-only Chromecast (`sabrina`, Android 14/API 34). **No
+> playback, menu, settings, seekbar, track, grouping, overlay, picture, version
+> or remote check has been run**, and no logs, screenshots or preference files
+> were read. Leave the manual result fields blank until a check is actually
+> executed. Do not record fixture-server results as Android tests.
 
-The player overlay, configurable menu, native diagnostics and seekbar transport
-are implemented in the app UI and included in the final 61-test build; mpv and
-its configuration are unchanged. No runtime control check below has been
-executed for this checkout; only install and foreground launch were reported.
-The pure-helper JVM tests run on the host and do not verify focus, long-press
-timing, track switching, diagnostics or device playback.
+The player overlay, configurable menu, native diagnostics, seekbar transport,
+grouped browser, compact stats, picture settings and version list are all
+compiled in the latest build; mpv and its configuration remain unchanged. None
+of them has been observed on a device. The pure-helper JVM tests run on the host
+and do not verify focus, long-press timing, track switching, grouping,
+diagnostics, picture settings or device playback.
 
-The checks in T14-T18 cover the configurable menu, Settings entry points,
-Stream information/Statistics, the focusable seekbar and lifecycle/focus
-restore. They are **all unexecuted**. The 61-test build includes 13 diagnostics
-tests and 6 settings tests; no runtime claim is made for either.
+The checks in T14-T23 cover menu/group settings, Settings entry points, Stream
+information/Statistics, the focusable seekbar, lifecycle/focus restore, channel
+grouping and browser overlays, compact stats, picture settings and component
+versions. They are **all unexecuted**. The recorded 61-test build included 13
+diagnostics tests and 6 settings tests; the current tree adds further pure tests
+that have not been run, and no runtime claim is made for either.
 
 ## Linux test paths and host checks
 
@@ -60,10 +63,22 @@ The user-facing behaviors that must be checked are:
    reachable from the URL screen, menu and transport.
 7. Stream information / Statistics: safe missing values, no URL/metadata leak,
    and ticker cancellation when the window closes.
-8. Seekbar D-pad/keyboard focus and large-TV legibility of labelled icons.
+8. Seekbar D-pad/keyboard focus and large-TV accessibility of icon-only
+   transport controls.
+9. Channel group mapping: `group-title`/`#EXTGRP`, exact and duplicate-URL
+   matching, reorder stability, fallback to `Ungrouped`, HLS ignored.
+10. Group visibility: show/hide persistence, ungrouped toggle, hide-all
+    recovery through Settings.
+11. Channel browser overlay: Back returns to the running stream and playback
+    (including audio) continues underneath.
+12. Compact stats: unavailable markers and bit/s versus B/s units.
+13. Picture settings: every aspect/scale/zoom preset and a picture-only reset
+    that preserves group, menu and URL preferences.
+14. Component versions: app package, runtime mpv/FFmpeg values and the pinned
+    bundled fallback.
 
-Items 6-8 cover the controls added in the latest build (T14-T17); all are
-unexecuted.
+Items 6-14 cover the overlay/menu/grouping/stats/picture/version checks
+(T14-T23); all are unexecuted.
 
 ## Fixture tooling
 
@@ -471,9 +486,11 @@ Steps:
 4. Repeat with `/playlists/relative-crlf.m3u`.
 5. Open `/playlists/hls-master.m3u8` and confirm nested relative HLS works.
 
-Expected: mpv performs playlist loading, relative URL resolution, EXTINF and
-HLS handling. The app must not parse M3U itself. A channel count/list mismatch
-is a real failure, not something to paper over with a parser.
+Expected: mpv performs playback playlist loading, relative URL resolution,
+EXTINF and HLS handling. The app's supplemental reader may read display
+metadata, but it must never resolve or select playback URLs. A channel
+count/list mismatch is a real failure, not something to paper over with a
+parser. See T19 for the display-grouping checks.
 
 Result: `__________`
 
@@ -487,8 +504,9 @@ Steps:
 
 Expected: mpv/FFmpeg detects and plays the stream. The app should not decide
 that something is HLS merely from a `.m3u8` filename, and this test is one
-direct stream per mpv load. If media generation was skipped, mark this
-`Blocked`, not `Pass`.
+direct stream per mpv load. The supplemental group reader also ignores an HLS
+playlist (its URLs are segments), so the browser should remain `Ungrouped`. If
+media generation was skipped, mark this `Blocked`, not `Pass`.
 
 These HTTP fixtures do **not** exercise TLS. The source's system-CA export and
 `tls-verify=yes`/`tls-ca-file` path is not proven by T3. Do not record an HTTPS
@@ -784,10 +802,11 @@ Result: `__________`
 Precondition: a fixture stream is playing with media available. Open Stream
 information and Statistics from the playback menu.
 
-1. Confirm displayed values are plausible scalar rows (codec, resolution,
-   pixel format, frame rate, hardware decode, sample rate/channels, and live
-   counters). A property mpv does not report must be absent, not shown as zero
-   or a guess.
+1. Confirm each opens as a bounded right-side panel over the still-running
+   video rather than a full-screen replacement, and that displayed values are
+   plausible scalar rows (codec, resolution, pixel format, frame rate, hardware
+   decode, sample rate/channels, and live counters). A property mpv does not
+   report must be absent, not shown as zero or a guess.
 2. Confirm no source URL, host/path, filename, media title, raw metadata, tag,
    header or log text appears in either window.
 3. Confirm there are no CPU/GPU utilisation or temperature rows. Their absence
@@ -832,10 +851,10 @@ unseekable or unknown-duration stream.
 5. On the unseekable/unknown-duration stream, confirm the -10 s/+10 s buttons
    are disabled and a seekbar Left/Right press does not seek. The seekbar may
    stay visible/focusable, but no timeline change or crash should occur.
-6. Confirm every transport button shows an icon plus a text label and that the
-   labels/icons are legible at 1080p and, if available, 4K viewing distance. If
-   TalkBack is available, confirm each button and the seekbar expose a useful
-   content description.
+6. Confirm every transport button is icon-only and legible at 1080p and, if
+   available, 4K viewing distance. If TalkBack is available, confirm each button
+   and the seekbar expose a useful content description; the play/pause
+   description should change with state.
 7. Confirm no mpv OSC or Lua overlay appears; the transport remains the app's
    own UI.
 
@@ -869,6 +888,118 @@ write does not leave a false toggle. Unexecuted.
 
 Result: `__________`
 
+### T19 - Channel grouping and visibility
+
+Precondition: a local fixture playlist with `group-title` and `#EXTGRP` entries,
+reordered entries, and duplicate URLs. Group metadata is display-only; playback
+must remain mpv's.
+
+1. Open a grouped fixture. Confirm sections follow `group-title`/`#EXTGRP`,
+   entries without metadata appear as `Ungrouped`, and no `tvg-*` attribute
+   affects the result.
+2. Resolve relative entries and confirm exact URL matching still maps them to
+   the same mpv channel index. Confirm a duplicate URL is matched by occurrence
+   order, not by position across different URLs.
+3. Reorder the fixture entries and reload. Confirm each channel keeps its mpv
+   playlist position and that grouping moves only the display section, never
+   `playlist-pos`.
+4. Open an HLS playlist (or make the metadata fetch fail/time out). Confirm
+   every mpv entry remains visible as `Ungrouped` and playback, retry and track
+   selection are unaffected.
+5. Hide one group in Settings, reopen the browser, and confirm only that
+   section disappears while mpv's playlist is unchanged. Toggle
+   `Ungrouped` separately.
+6. Force-stop and relaunch. Confirm hidden groups and the ungrouped toggle
+   persist from `mpv_droid_groups` (`hidden_groups`, `ungrouped_visible`), and
+   that the file contains plain group labels but no URLs or playlist contents.
+7. Hide every group. Confirm the browser shows the all-hidden state and
+   Settings remains reachable to show a group again.
+
+Expected: metadata-only grouping, exact/duplicate matching, stable playlist
+indices, `Ungrouped` fallback, and persistent show/hide with hide-all recovery.
+Unexecuted; the latest build is installed but this behavior is not runtime tested.
+
+Result: `__________`
+
+### T20 - Channel browser overlay and uninterrupted playback
+
+1. With a stream playing, open the channel browser. Confirm the browser is a
+   right-side overlay and video plus audio continue, rather than pausing or
+   reloading the stream.
+2. Move through groups and channels. Confirm focus stays visible and the
+   currently playing entry is identifiable.
+3. Press Back once. Confirm the browser closes and the same stream is still
+   playing at the same position, with no new load and no audio restart.
+4. Select a different channel. Confirm only that selection changes mpv's
+   `playlist-pos`; the video resumes normally.
+5. Repeat with a failure/empty stream to confirm the browser does not cover the
+   error/retry state incorrectly and Back still peels one layer.
+
+Expected: the browser overlays playback, Back returns to the running stream,
+and opening or closing it never interrupts audio. Unexecuted.
+
+Result: `__________`
+
+### T21 - Compact playback stats
+
+Precondition: a stream with a known resolution and bitrate data, plus a stream
+missing one or more of those properties.
+
+1. Show the transport and confirm the compact area displays resolution, video
+   bitrate, audio bitrate and cache read.
+2. Confirm bitrates use mpv bit/s units (`bit/s`, `kbit/s`, `Mbit/s`) and cache
+   read uses byte-rate units (`B/s`, `KiB/s`, `MiB/s`); the two must not be
+   mixed.
+3. Confirm missing, zero or not-yet-available values show the unavailable
+   marker rather than a fabricated zero.
+4. Confirm the cache read value is described as an mpv demuxer estimate and is
+   not presented as a network-throughput benchmark.
+5. Confirm the stats update while the transport is visible and stop/refresh
+   correctly across pause, resume and channel change.
+
+Expected: four correct fields with correct units, honest unavailable markers,
+no benchmark claim. Unexecuted; built but not runtime tested.
+
+Result: `__________`
+
+### T22 - Picture settings and reset lifecycle
+
+1. For each aspect preset (`Auto`, `16:9`, `4:3`, `21:9`, `1:1`), apply it and
+   confirm the picture changes as expected; `Auto` restores mpv detection.
+2. For each scaling preset (`Fit`, `Fill (crop)`, `Stretch`, `Original pixels`),
+   confirm the visible result and that `Fill` crops while `Fit` preserves the
+   aspect.
+3. For each zoom preset (100%, 125%, 150%, 200%), confirm the picture scales and
+   that no arbitrary zoom can be entered.
+4. Force-stop and relaunch. Confirm the three picture choices persisted in
+   `mpv_droid_picture` and are restored.
+5. Change the saved URL, menu visibility and group visibility, then use Reset
+   picture. Confirm only the picture choices return to Auto/Fit/100% while the
+   URL, menu and group preferences are preserved.
+6. Background/foreground the app during playback and confirm picture settings
+   do not reset or reapply visibly on resume.
+
+Expected: every documented preset works, persistence is independent, and reset
+touches only picture keys. Unexecuted; built but not runtime tested.
+
+Result: `__________`
+
+### T23 - Component versions
+
+1. Open the URL screen versions section. Confirm the app package version row
+   and the pinned bundled inventory (libmpv 1.1.0, mpv 0.42.0, FFmpeg 9.0.2 and
+   the rest) match [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+2. Play a stream and confirm the runtime `mpv-version` and `ffmpeg-version`
+   replace only their own rows when safe.
+3. If a runtime value is empty, unsafe, URL-like or path-like, confirm the row
+   keeps the pinned bundled value and no source URL or credential appears.
+4. Confirm other component rows are never invented or fetched from the network.
+
+Expected: app, runtime mpv/FFmpeg and pinned bundled versions are clearly
+distinguished, with a bundled fallback. Unexecuted; built but not runtime tested.
+
+Result: `__________`
+
 ## Tooling checks and reported build results
 
 Fixture checks were run by the documentation worker. App results are reported
@@ -882,15 +1013,15 @@ None of these are runtime/device tests.
 | `bash -n scripts/generate_test_media.sh` | Passed |
 | ShellCheck on the shell script | Not run: `shellcheck` is not installed |
 | ffmpeg media generation | Not run: `ffmpeg` is not installed in this environment |
-| App build (final incremental) | Passed: `BUILD SUCCESSFUL` on 2026-12-01; see [VERIFICATION.md](VERIFICATION.md) |
-| App unit tests (final incremental) | Passed: 61 tests, 0 failed (13 diagnostics, 6 settings, 42 previous) |
-| App lint (final incremental) | Passed: no issues (0 errors, 0 warnings) |
-| Final `armeabi-v7a` APK | 25,859,053 bytes; SHA-256 `430350FB1FBC23C343C9A7F18110414D56E343C11EC99E05B8481FDFED82F07C` |
-| Earlier feature build | Historical: `BUILD SUCCESSFUL` 2026-12-01 19:41 UTC, 42 tests, lint 0; separate from the latest build |
-| New JVM tests (`ContextMenuFeaturesTest` 6, `PlaybackDiagnosticsTest` 13) | Passed as part of the 61-test build |
+| App build (latest) | Passed: `BUILD SUCCESSFUL` 2026-12-01 with `--rerun-tasks`; 52 tasks executed; see [VERIFICATION.md](VERIFICATION.md) |
+| App unit tests (latest) | Passed: 110 tests, 0 failed, 0 skipped |
+| App lint (latest) | Passed: 0 issues (0 errors, 0 warnings) |
+| Latest `armeabi-v7a` APK | 25,900,513 bytes; SHA-256 `b856232835743d0947a7af5c262323c3810c15190b57512e7ce0c9aa67b5dcb3` |
+| Independent APK comparison | 52 decompressed entries identical to the interim artifact; only ZIP order/alignment differs |
+| Earlier builds | Historical: 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
 | APK packaging | Prior split build passed: three per-ABI splits, one ABI and 10 `.so` each, `zipalign -c -P16`; packaging was not re-run for the latest build |
 | Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only |
-| Physical device / emulator | Partial: the final 61-test APK was installed with `adb install -r` (data preserved) and launched to foreground on the Chromecast; no playback/settings/seekbar/track/remote test and no logs or screenshots. Emulator not run: KVM inaccessible |
+| Physical device / emulator | Partial: the latest `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, `lastUpdateTime` advanced) and launched to foreground (PID 24892); no playback/settings/seekbar/track/grouping/picture/version/remote test and no logs or screenshots. Emulator not run: KVM inaccessible |
 
 ## Reporting failures
 

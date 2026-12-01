@@ -16,9 +16,11 @@
 
     <string name="channels_header">Channels</string>
     <string name="channels_header_count">Channels (%1$d)</string>
-    <string name="channels_subtitle">Loaded by mpv from the current stream</string>
+    <string name="channels_subtitle">Grouped from the playlist; playback continues underneath</string>
     <string name="channels_empty">No channels found in this stream.</string>
-    <string name="channels_hint">Press Back to change the URL.</string>
+    <string name="channels_all_hidden">All channels are hidden. Open Settings to show a group.</string>
+    <string name="channels_browser_hint">Back returns to the current stream. Settings shows hidden groups.</string>
+    <string name="groups_ungrouped">Ungrouped</string>
 
     <string name="player_content_description">Video player</string>
     <string name="loading_stream">Opening stream\u2026</string>
@@ -30,13 +32,6 @@
     <string name="replay">Replay</string>
     <string name="edit_url">Change URL</string>
 
-    <string name="transport_play">Play</string>
-    <string name="transport_pause">Pause</string>
-    <string name="transport_rewind">-10 s</string>
-    <string name="transport_forward">+10 s</string>
-    <string name="transport_tracks">Tracks</string>
-    <string name="transport_channels">Channels</string>
-    <string name="transport_settings">Settings</string>
     <string name="transport_title_default">Current stream</string>
     <string name="transport_play_description">Play</string>
     <string name="transport_pause_description">Pause</string>
@@ -47,6 +42,11 @@
     <string name="transport_settings_description">Playback menu settings</string>
     <string name="transport_seek_label">Playback position and seek bar</string>
     <string name="transport_seek_description">Playback position %1$s of %2$s</string>
+    <string name="stats_compact_video">V %1$s</string>
+    <string name="stats_compact_audio">A %1$s</string>
+    <string name="stats_compact_transfer">Read %1$s</string>
+    <string name="stats_unavailable">—</string>
+    <string name="transport_stats_description">Resolution, video and audio bitrates, and mpv cache read rate. Cache read is a demuxer estimate, not total network throughput.</string>
     <string name="time_unknown">--:--</string>
 
     <string name="menu_title">Playback menu</string>
@@ -57,6 +57,7 @@
     <string name="menu_stream_information">Stream information</string>
     <string name="menu_statistics">Statistics</string>
     <string name="menu_settings">Settings</string>
+    <string name="menu_change_url">Change URL</string>
     <string name="menu_off">Off</string>
     <string name="menu_auto">Auto</string>
     <string name="menu_selected_format">✓ %1$s</string>
@@ -67,13 +68,30 @@
     <string name="menu_hint">Back returns to the previous level. Settings is always available.</string>
 
     <string name="settings_title">Playback menu settings</string>
-    <string name="settings_subtitle">Choose the items shown in the playback menu. Settings always stays visible so hidden items can be restored.</string>
+    <string name="settings_subtitle">Choose the items shown in the playback menu and which channel groups stay visible. Settings always stays visible so hidden items can be restored.</string>
     <string name="settings_hint">Back closes settings</string>
     <string name="settings_save_failed">Could not save this setting. Try again.</string>
+    <string name="settings_section_menu">Menu items</string>
+    <string name="settings_section_groups">Channel groups</string>
+    <string name="settings_groups_hint">Hidden groups stay in the playlist; only the channel browser hides them.</string>
+    <string name="settings_groups_none">No named groups found yet.</string>
+    <string name="settings_group_ungrouped">Ungrouped channels</string>
+    <string name="settings_section_picture">Picture</string>
+    <string name="picture_aspect_button">Aspect: %1$s</string>
+    <string name="picture_scale_button">Scale: %1$s</string>
+    <string name="picture_zoom_button">Zoom: %1$s</string>
+    <string name="picture_reset">Reset picture defaults</string>
+    <string name="picture_aspect_title">Aspect ratio</string>
+    <string name="picture_scale_title">Scaling</string>
+    <string name="picture_zoom_title">Zoom</string>
 
     <string name="diagnostics_stream_title">Stream information</string>
     <string name="diagnostics_statistics_title">Statistics</string>
     <string name="diagnostics_subtitle">Values reported by mpv for the current stream</string>
     <string name="diagnostics_empty">No information reported by mpv yet.</string>
     <string name="diagnostics_hint">Scroll with Up and Down. Back closes this window.</string>
+
+    <string name="versions_title">Versions</string>
+    <string name="versions_summary">App %1$s · components %2$d</string>
+    <string name="versions_row_format">%1$s  %2$s</string>
 </resources>
