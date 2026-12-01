@@ -1,12 +1,21 @@
 # Testing and manual checklist
 
-> **Build verification passed; manual/runtime checks remain unexecuted.** A
-> forced rerun reported a successful debug build with per-ABI split APKs, 24
-> passing unit tests and clean lint; see [VERIFICATION.md](VERIFICATION.md). A
-> 32-bit-only Chromecast has been identified (`sabrina`, Android 14/API 34,
-> `armeabi-v7a,armeabi`), but no APK has been installed or run on it. Leave the
-> manual result fields blank until a check is actually executed. Do not record
-> fixture-server results as Android tests.
+> **Build verification passed; manual/runtime checks remain unexecuted.** The
+> feature build reported a successful debug build with per-ABI split APKs, 42
+> passing unit tests, 0 failed and clean lint, built 2026-12-01 19:41 UTC; see
+> [VERIFICATION.md](VERIFICATION.md). A 32-bit-only Chromecast has been
+> identified (`sabrina`, Android 14/API 34, `armeabi-v7a,armeabi`), and the
+> feature APK has been installed and launched to the foreground there with saved
+> preferences preserved. No remote or player-control check has been run. Leave
+> the manual result fields blank until a check is actually executed. Do not
+> record fixture-server results as Android tests.
+
+The player overlay and track-menu controls in this document are the design
+described in [ARCHITECTURE.md](ARCHITECTURE.md#native-player-overlay-and-track-menus).
+They are implemented in the app UI; mpv and its configuration are unchanged. No
+runtime control check below has been executed for this checkout; only install
+and foreground launch were reported. The pure-helper JVM tests run on the host
+and do not verify focus, long-press timing, track switching or device playback.
 
 ## Linux test paths and host checks
 
@@ -28,10 +37,10 @@ Toolchain paths and SDK/JDK setup are in [BUILD.md](BUILD.md). The unit tests
 cover only pure JVM helpers; they do not load Android `libmpv` or prove playback.
 
 **No runtime instruction in this document was executed for this checkout.** A
-paired device is now reachable, but no APK was installed or launched, no
-emulator package or system image was installed, and KVM is not usable by the
-current user. Treat all runtime results below as blank until a check is
-actually run.
+paired device is reachable and the feature APK has been installed and launched
+to the foreground on it, but no remote or control check was run, no emulator
+package or system image was installed, and KVM is not usable by the current
+user. Treat all runtime results below as blank until a check is actually run.
 
 The user-facing behaviors that must be checked are:
 
@@ -39,6 +48,8 @@ The user-facing behaviors that must be checked are:
 2. Native playlist/channel handling for M3U and HLS, with relative references.
 3. TV remote focus, D-pad navigation, Back, and retry.
 4. Representative playback and error/retry against local fixtures.
+5. Player transport overlay, long-press context menu, track selection,
+   seekability handling and Back layering.
 
 ## Fixture tooling
 
@@ -271,7 +282,8 @@ Do not assume the device is `arm64-v8a`. If the device reports only
 does), use `app-armeabi-v7a-debug.apk`. A 64-bit-capable Chromecast that runs a
 32-bit userspace must still get the 32-bit APK. Android may reject a mismatched
 APK with `INSTALL_FAILED_NO_MATCHING_ABIS`; there is no automatic fallback.
-The app has not been installed on the identified device. See
+The feature APK has been installed and launched to the foreground on the
+identified device, but no control test was run there. See
 [BUILD.md](BUILD.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## End-to-end smoke sequence (emulator or adb device)
@@ -343,9 +355,12 @@ adb shell input keyevent 4    # Back
 ```
 
 Use 20/19 to move through the channel list, 23 to open the selected channel,
-and 4 to go back. Confirm focus is visible and never trapped. In the player with
-the overlay hidden, the source maps 23 to play/pause and 21/22 to -10/+10 second
-seeks; verify this at runtime rather than treating it as tested.
+and 4 to go back. Confirm focus is visible and never trapped. The player
+controls are: short OK toggles pause/play on release (or activates the focused
+transport button when the transport is visible), long OK opens the
+Audio/Subtitles/Video/Channels menu without pausing, Up shows the transport and
+Down hides it (while not inside the menu). Verify the actual key timing and
+layering at runtime rather than treating this as tested.
 
 Expected Back path from the source is: player -> channel list when channels
 exist (otherwise URL), list -> URL, URL -> exit. Confirm the actual screen
@@ -504,11 +519,18 @@ Steps:
 5. Press Back from the list screen; confirm the expected screen/exit behavior.
 6. Trigger an error (see T6), focus the retry control, press center, and confirm
    retry is actually invoked.
+7. In the player, short-press OK and confirm pause/play toggles only once.
+8. Long-press OK and confirm the Audio/Subtitles/Video/Channels menu opens
+   without pausing or repeating.
+9. Press Up and confirm the transport overlay appears; press Down and confirm it
+   hides. With the menu open, confirm Down moves menu focus instead of hiding
+   the menu.
 
 Expected: D-pad navigation works, Back is handled without crashing, retry is
 focusable and actionable. The source registers an API 33+ `OnBackInvokedCallback`
 (targetSdk 37) with a legacy `onBackPressed` fallback, but this has not been
-runtime tested. The source-level Back path is player -> channel list when
+runtime tested. The player controls are covered in detail by T11-T13. The
+source-level Back path is overlay/menu first, then player -> channel list when
 channels exist (otherwise URL), list -> URL, and URL -> exit; verify those
 transitions on the device. A keyboard or emulator D-pad is not a substitute for
 the final TV remote check.
@@ -609,6 +631,89 @@ real TV/Chromecast codec, HDR, tuner, remote or performance compatibility.
 
 Result: `__________`
 
+### T11 - Transport overlay and long-press menu
+
+Precondition: a fixture stream is playing with media available. These are the
+focused checks for the overlay; none has been run.
+
+1. With the player visible and no overlay, short-press OK. Confirm pause/play
+   toggles once on release and playback does not also toggle on the long press.
+2. Press and hold OK for the menu threshold, then release. Confirm the
+   Audio/Subtitles/Video/Channels menu opens, playback keeps running and did not
+   pause, and the menu did not open more than once or repeat.
+3. Press Up. Confirm the bottom transport shows play/pause, the time display,
+   -10 s/+10 s, Tracks and Channels, and that focus is visible. Press OK on a
+   focused transport button and confirm only that button activates.
+4. Press Down. Confirm the transport hides and does not fire a second action.
+5. Open the Playback menu with long OK and press Down. Confirm Down moves to the
+   next menu item instead of hiding the menu.
+6. While the menu or transport is open, press Back. Confirm a category Back
+   returns to the menu root, a root Back closes the menu, and a transport Back
+   hides the transport before the existing player/list/URL flow.
+7. On an unseekable stream, or one with no known duration, confirm -10 s/+10 s
+   are disabled rather than issuing a seek. Do not assume the stream is live
+   merely because duration is unknown.
+8. Confirm the transport has no timed auto-hide and stays open until Down or
+   Back.
+
+Expected: short and long OK do not share side effects, Up/Down behave
+differently inside and outside the menu, Back peels one layer at a time, and
+unseekable/unknown-duration streams do not get a broken seek. This behavior is
+implemented but not runtime verified until observed on a device.
+
+Result: `__________`
+
+### T12 - Track selection menus
+
+Precondition: a fixture stream with at least one audio and one subtitle track.
+If the generated media does not contain multiple tracks, record which cases are
+`Blocked` rather than `Pass`.
+
+1. Long-press OK and open Audio. Confirm the menu lists Off, Auto and the actual
+   audio tracks mpv reports, with the current selection marked.
+2. Select Audio Off. Confirm audio stops without a crash and the current marker
+   moves to Off. Select Auto or an actual track and confirm audio returns.
+3. Open Video. Select Video Off and confirm video output is disabled while
+   playback/audio continues, then restore an actual video track or Auto and
+   confirm video recovers.
+4. Open Subtitles. Confirm Off, Auto and actual subtitle tracks are listed.
+   Select Off, then Auto and an actual track, and confirm subtitles change
+   without a crash or stale menu state.
+5. Change to another channel with a different track set. Reopen the menu and
+   confirm it reflects the new stream; no prior Off/Auto/track choice was
+   persisted across the channel change.
+6. Force-stop/relaunch and confirm no track choice was persisted.
+7. Use a stream with no selectable audio or subtitle tracks and confirm the
+   category shows `No tracks reported by this stream` instead of an empty or
+   broken menu.
+
+Expected: Off/Auto/actual choices work, the current marker is accurate, choices
+are stream-scoped and not persisted, and missing tracks produce a clear state.
+Track indices are whatever mpv reports for that stream; do not hardcode them.
+
+Result: `__________`
+
+### T13 - Overlay lifecycle, focus and channel changes
+
+1. Move focus through the transport and every track menu with the D-pad.
+   Confirm focus is visible, never trapped, and returns sensibly after closing a
+   menu.
+2. Open the menu, then trigger a channel change from the Channels entry or the
+   list. Confirm the menu/transport does not remain stale over the new stream.
+3. Trigger a load failure or empty stream while an overlay is open. Confirm the
+   error/retry overlay replaces or cleanly covers the player overlay, retry is
+   focusable, and Back still dismisses one layer at a time.
+4. Confirm an unseekable/unknown-duration stream leaves the timeline disabled
+   and does not mislabel the stream as live.
+5. Confirm no mpv OSC or Lua script is visible or loaded. The overlay must be
+   the app's own UI; mpv configuration/scripts remain disabled.
+
+Expected: overlay state follows the current stream and error state, focus
+remains usable, Back is layered, and the UI does not expose an mpv-osc-modern
+asset or script. None of this has been runtime verified.
+
+Result: `__________`
+
 ## Tooling checks and reported build results
 
 Fixture checks were run by the documentation worker. App results are reported
@@ -622,12 +727,12 @@ None of these are runtime/device tests.
 | `bash -n scripts/generate_test_media.sh` | Passed |
 | ShellCheck on the shell script | Not run: `shellcheck` is not installed |
 | ffmpeg media generation | Not run: `ffmpeg` is not installed in this environment |
-| App build | Passed: independent rerun, `BUILD SUCCESSFUL`; see [VERIFICATION.md](VERIFICATION.md) |
-| App unit tests | Passed: 24 tests, 0 failed on the independent rerun |
-| App lint | Passed: 0 errors, 0 warnings on the independent rerun |
-| APK packaging | Passed: three per-ABI splits, one ABI and 10 `.so` each, `zipalign -c -P16` |
+| App build | Passed: TV playback controls feature build, `BUILD SUCCESSFUL` at 2026-12-01 19:41 UTC; see [VERIFICATION.md](VERIFICATION.md) |
+| App unit tests | Passed: 42 tests, 0 failed on the feature build |
+| App lint | Passed: 0 errors, 0 warnings on the feature build |
+| APK packaging | Prior split build passed: three per-ABI splits, one ABI and 10 `.so` each, `zipalign -c -P16`; current feature build sizes and hashes are in [VERIFICATION.md](VERIFICATION.md) |
 | Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only |
-| Physical device / emulator | Not run: app not installed/launched; KVM inaccessible |
+| Physical device / emulator | Partial: feature APK installed with `adb install -r` and launched to foreground on the Chromecast (saved preferences preserved); no remote/control test. Emulator not run: KVM inaccessible |
 
 ## Reporting failures
 

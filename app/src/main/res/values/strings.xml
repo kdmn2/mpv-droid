@@ -28,4 +28,26 @@
     <string name="retry">Retry</string>
     <string name="replay">Replay</string>
     <string name="edit_url">Change URL</string>
+
+    <string name="transport_play">Play</string>
+    <string name="transport_pause">Pause</string>
+    <string name="transport_rewind">-10 s</string>
+    <string name="transport_forward">+10 s</string>
+    <string name="transport_tracks">Tracks</string>
+    <string name="transport_channels">Channels</string>
+    <string name="time_unknown">--:--</string>
+
+    <string name="menu_title">Playback menu</string>
+    <string name="menu_audio">Audio</string>
+    <string name="menu_subtitles">Subtitles</string>
+    <string name="menu_video">Video</string>
+    <string name="menu_channels">Channels</string>
+    <string name="menu_off">Off</string>
+    <string name="menu_auto">Auto</string>
+    <string name="menu_selected_format">✓ %1$s</string>
+    <string name="menu_row_format">%1$s: %2$s</string>
+    <string name="menu_channel_count">%1$d</string>
+    <string name="menu_channel_none">none</string>
+    <string name="menu_no_tracks">No tracks reported by this stream</string>
+    <string name="menu_hint">Back returns to the previous level</string>
 </resources>

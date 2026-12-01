@@ -5,6 +5,11 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import dev.jdtech.mpv.MPVLib
+import dev.kdmn.mpvdroid.core.PlaybackStatus
+import dev.kdmn.mpvdroid.core.TrackInfo
+import dev.kdmn.mpvdroid.core.TrackKind
+import dev.kdmn.mpvdroid.core.TrackListReader
+import dev.kdmn.mpvdroid.core.TrackPropertySource
 
 /**
  * Thin lifecycle/event wrapper around the prebuilt libmpv AAR.
@@ -241,7 +246,74 @@ class MpvController(
     fun seekRelative(seconds: Int) {
         val library = mpv
         if (!started || released || library == null) return
+        // The caller only supplies the fixed -10/+10 steps; never a raw user
+        // command.
         library.command(arrayOf("seek", seconds.toString(), "relative"))
+    }
+
+    /** Snapshot used by the 500 ms transport ticker while the overlay is open. */
+    fun readPlaybackStatus(): PlaybackStatus {
+        val library = mpv
+        if (!started || released || library == null) return PlaybackStatus()
+        return PlaybackStatus(
+            positionSeconds = library.getPropertyDouble("time-pos"),
+            durationSeconds = library.getPropertyDouble("duration"),
+            paused = library.getPropertyBoolean("pause") ?: false,
+            seekable = library.getPropertyBoolean("seekable") ?: false,
+        )
+    }
+
+    /**
+     * Reads the current track list once, only when a menu is opened. The
+     * property source caps `track-list/count` so a bad count cannot make the
+     * bounded loop read endlessly.
+     */
+    fun readTracks(): List<TrackInfo> {
+        val library = mpv
+        if (!started || released || library == null) return emptyList()
+
+        return try {
+            val source = object : TrackPropertySource {
+                override fun int(name: String): Int? {
+                    val value = library.getPropertyInt(name) ?: return null
+                    return if (name == "track-list/count") {
+                        value.coerceIn(0, MAX_TRACK_READS)
+                    } else {
+                        value
+                    }
+                }
+
+                override fun string(name: String): String? = library.getPropertyString(name)
+
+                override fun boolean(name: String): Boolean? = library.getPropertyBoolean(name)
+            }
+            TrackListReader.read(source)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    /** Returns `no`, `auto`, a track id, or null when mpv has no value yet. */
+    fun readTrackSelection(kind: TrackKind): String? {
+        val library = mpv
+        if (!started || released || library == null) return null
+        return library.getPropertyString(kind.mpvProperty)
+    }
+
+    /**
+     * Writes only `no`, `auto`, or a numeric track id to the fixed property
+     * named by [TrackKind]. Arbitrary strings can never reach mpv here.
+     */
+    fun selectTrack(kind: TrackKind, value: String): Boolean {
+        val library = mpv
+        if (!started || released || library == null) return false
+        if (!isTrackValue(value)) return false
+        return try {
+            library.setPropertyString(kind.mpvProperty, value)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun attachSurface(surface: Surface) {
@@ -427,8 +499,15 @@ class MpvController(
         mainHandler.postDelayed(idleCheck, 400L)
     }
 
+    private fun isTrackValue(value: String): Boolean {
+        if (value == "no" || value == "auto") return true
+        if (value.isEmpty() || value.length > 9) return false
+        return value.all { it in '0'..'9' }
+    }
+
     private companion object {
         const val HW_CODECS = "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1"
         const val LOAD_TIMEOUT_MS = 30_000L
+        const val MAX_TRACK_READS = 64
     }
 }

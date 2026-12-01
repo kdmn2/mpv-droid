@@ -1,9 +1,10 @@
 # Architecture
 
 > Status: current source design. The debug build, unit tests and lint pass with
-> per-ABI split APKs. A 32-bit-only Chromecast has been identified, but there
-> has still been no install, launch or device/emulator run, so this is not
-> evidence that any runtime behavior works. See
+> per-ABI split APKs. A 32-bit-only Chromecast has been identified, and the
+> feature APK has been installed and launched to the foreground there, but no
+> remote, overlay, track or playback behavior has been exercised, so this is not
+> evidence that any runtime control works. See
 > [VERIFICATION.md](VERIFICATION.md).
 
 ## Shape
@@ -120,6 +121,49 @@ a device. The system-CA bundle is refreshed on the next app process start.
   first display; this is a known source-level limitation, not a measured
   device result.
 
+### Native player overlay and track menus
+
+The player UI is implemented in the app, not in mpv. mpv and the published AAR
+remain unmodified, and no mpv-osc-modern code, asset, font or Lua script is
+imported. The overlay is only visually inspired by mpv-osc-modern. The existing
+mpv options that keep configuration and scripts out of playback stay in force:
+`config=no`, `load-scripts=no` and `osc=no`.
+
+Key handling while the player screen is shown is implemented in
+`MainActivity.dispatchKeyEvent` with a `CenterPressTracker`:
+
+- **Short OK (release):** toggle pause/play. Firing on release means a long
+  press does not also toggle pause. When the transport is visible, short OK
+  activates the focused transport button instead.
+- **Long OK:** open the native Playback menu with Audio, Subtitles, Video and
+  Channels entries. It does not pause playback, and the long-press timer is
+  guarded so it cannot repeat into repeated menu opens or pause toggles.
+- **Up:** show the bottom transport: play/pause, time display, -10 s / +10 s,
+  Tracks and Channels.
+- **Down:** hide the transport when it is visible. Down is not consumed while
+  the menu is open, because that menu needs vertical D-pad navigation.
+- **Back:** close one layer at a time. A track category returns to the menu
+  root; the root menu closes next; then the transport hides; only then does the
+  existing player -> channel list (or URL) -> URL -> exit flow apply.
+
+The menu is stream-scoped. Audio, Subtitle and Video categories list Off, Auto
+and the tracks mpv actually reports, mark the current value, and show a
+`No tracks reported by this stream` row when a category is empty. The choice is
+read from mpv when the menu opens and is not persisted across a channel change,
+a new load or process restart. Switching a stream or reloading closes any open
+player controls.
+
+Timeline seeking is conditional. If mpv reports the stream as unseekable or
+gives no known duration, the -10 s/+10 s controls are disabled. Unknown
+duration is not treated as proof that the stream is live, and the app does not
+assume every such stream is a live broadcast. The transport has no timed
+auto-hide; it is dismissed with Down or Back.
+
+Focus and Back are part of the same implementation: the track menu and transport
+keep focus visible and reachable, Back closes one layer at a time, and the
+existing list/URL Back path applies only after all overlays are closed. This
+behavior is implemented in source but has not been verified at runtime.
+
 ### No production playlist parser
 
 There is deliberately no custom M3U/M3U8 parser in production code:
@@ -159,7 +203,8 @@ adb shell getprop ro.build.version.sdk
 
 The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `armeabi-v7a,armeabi`, so `app-armeabi-v7a-debug.apk` is its installable
-artifact. The app has not been installed or launched on it. A mismatched APK
+artifact. The feature APK was installed and launched to the foreground there;
+no remote, overlay, track or playback control was exercised. A mismatched APK
 may be rejected by Android with `INSTALL_FAILED_NO_MATCHING_ABIS`; do not
 assume a fallback.
 
@@ -170,18 +215,23 @@ different tree; see [VERIFICATION.md](VERIFICATION.md).
 
 The app is designed for a D-pad, not touch:
 
-- Focus is visible on the URL field, list, play/retry controls.
-- Up/down moves through the list; center selects.
-- Back returns from playback or dismisses the current screen according to the
-  app's navigation design.
-- An error state exposes a focusable retry action.
+- Focus is visible on the URL field, list, play/retry controls, transport and
+  track menus.
+- On the list screen, up/down moves through channels and center selects. In the
+  player, Up/Down show and hide the transport overlay, short OK toggles pause,
+  and long OK opens the track menu as described above.
+- Back closes the topmost overlay or menu first, then follows the existing
+  path: player -> channel list when channels exist (otherwise URL), list ->
+  URL, URL -> exit.
+- An error state exposes a focusable retry action, and a stream with no
+  selectable tracks shows a clear state rather than a broken menu.
 
 The source registers an `OnBackInvokedCallback` on API 33+ (targetSdk 37) and
 keeps `onBackPressed` for older APIs; both call the same handler. This
-registration path has **not** been runtime tested. Remote focus, Back handling,
-and retry focus must be exercised with `adb shell input keyevent ...` and with
-the actual remote/Chromecast after the app is built. See
-[TESTING.md](TESTING.md).
+registration path has **not** been runtime tested. Remote focus, overlay and
+menu navigation, long-press timing, Back layering, track switching and retry
+focus must be exercised with `adb shell input keyevent ...` and with the actual
+remote/Chromecast after the app is built. See [TESTING.md](TESTING.md).
 
 ## Failure modes
 

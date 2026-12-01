@@ -33,13 +33,14 @@ Before ABI splitting, the debug build packaged all four ABIs in one APK:
 - Packaging: all four ABIs, 10 `.so` files per ABI;
   `zipalign -c -P16` passed.
 
-This universal artifact is **historical and obsolete** for the current build.
+This universal artifact is **historical and obsolete** for the split build.
 The copy in the repository root, `mpv-droid-debug.apk`, is deliberately
-preserved with the same SHA-256 and must not be shipped as the current APK.
+preserved with the same SHA-256 and must not be shipped as a current APK.
 Gradle removed the stale `app/build/outputs/apk/debug/app-debug.apk` when the
-split build ran; the split outputs below are the current artifacts.
+split build ran. The initial split outputs below are historical; the current
+feature build is recorded separately further down.
 
-### Current per-ABI split build
+### Initial per-ABI split build (historical)
 
 Command (from the repository root, with the user-local toolchain sourced):
 
@@ -71,10 +72,11 @@ Hashes are shown uppercase in this table for consistency.
 | `arm64-v8a` | `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` | 28,363,686 | 27.05 | `6F20DC9CAFD029CCE4009C9CF1E779D3FE94FCC440E4C6055FEBDE6FF9BC911B` |
 | `x86_64` | `app/build/outputs/apk/debug/app-x86_64-debug.apk` | 33,345,816 | 31.80 | `155EAB2F742E3AEE66C781F181E5E934B770F3234F7B91F605EB3A4C75C447DB` |
 
-Convenience root copies were created without overwriting anything:
-`mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. They are
-byte-identical to the corresponding `app/build` files above. `x86_64` has no
-root copy.
+For the initial split build, convenience root copies were created without
+overwriting anything: `mpv-droid-armeabi-v7a-debug.apk` and
+`mpv-droid-arm64-v8a-debug.apk`. They were byte-identical to the corresponding
+initial `app/build` files above at that time. `x86_64` has no root copy. These
+root files are not the current feature-build artifacts.
 
 Per-artifact checks:
 
@@ -91,7 +93,40 @@ Per-artifact checks:
 - Packaged manifest still has `allowBackup="false"` and
   `extractNativeLibs="false"`.
 
-### Device identification (no install or launch)
+### TV playback controls feature build (current, 2026-12-01 19:41 UTC)
+
+This record covers the completed player-overlay/track-menu feature. It does not
+replace the historical universal or initial split-build records above.
+
+Command (from the repository root, with the user-local toolchain sourced):
+
+```bash
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+```
+
+Result: `BUILD SUCCESSFUL`, built at **19:41:06 UTC**.
+
+- Unit tests: **42 passed, 0 failed**
+  (`CaPem 5`, `ChannelLabels 12`, `PlaybackControls 11`,
+  `TrackListReader 7`, `UrlValidator 7`).
+- Lint: **0 errors, 0 warnings**.
+
+Current split artifacts, exact bytes and SHA-256:
+
+| ABI | Artifact | Bytes | MiB | SHA-256 |
+|---|---|---:|---:|---|
+| `armeabi-v7a` | `app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk` | 25,834,818 | 24.64 | `C334E0024C3C0BFA7C7BF1AA61E554BDEB548E4C2A03ADEAB30252CE34BD2E8F` |
+| `arm64-v8a` | `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` | 28,398,650 | 27.08 | `855D3F8CC147AFB36D8C35C1A4DC7A2970E2D70B7E1FDB808973F51F53FCEA62` |
+| `x86_64` | `app/build/outputs/apk/debug/app-x86_64-debug.apk` | 33,380,780 | 31.83 | `3360BE1FAF6C9BADFAEE0765482B35DB823E430FC82948A6A4E5984C1BC6C58F` |
+
+The `armeabi-v7a` identity is the artifact reported with the feature build; the
+other two rows were measured from the same 19:41 UTC outputs with
+`sha256sum`. Packaging re-checks such as `zipalign`/`apksigner` were not rerun
+for this feature build, so the earlier packaging results are not claimed again
+here. The convenience APKs in the repository root are from the earlier split
+build, do not match these hashes, and were not overwritten.
+
+### Device identification and deployment (no control test)
 
 A read-only query identified the paired device:
 
@@ -102,11 +137,15 @@ A read-only query identified the paired device:
 | `ro.product.cpu.abilist` | `armeabi-v7a,armeabi` (**32-bit only**) |
 | Data partition | ~4 GiB total, ~3 GiB used, ~0.9 GiB free (76% used) |
 
-Therefore the only installable artifact for this device is
-`app-armeabi-v7a-debug.apk` (24.60 MiB). The app was **not installed and not
-launched**, and no runtime behavior has been tested. A mismatched APK can be
-rejected by Android with `INSTALL_FAILED_NO_MATCHING_ABIS`; do not assume a
-fallback. Installing remains a separate, explicitly requested step.
+Therefore the only installable artifact for this device is the feature build's
+`app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk` (25,834,818 bytes,
+24.64 MiB). The deployment step reported installing that APK with
+`adb install -r` and launching the app to the foreground on this device; the
+existing saved preferences were preserved by the reinstall. No remote key,
+transport overlay, track menu or playback behavior was exercised, so those
+remain unverified. A mismatched APK can be rejected by Android with
+`INSTALL_FAILED_NO_MATCHING_ABIS`; do not assume a fallback. Installing is still
+not evidence that any runtime control works.
 
 ## Fixture and documentation checks
 
@@ -117,7 +156,8 @@ fallback. Installing remains a separate, explicitly requested step.
 | `bash -n scripts/generate_test_media.sh` | Passed |
 | ShellCheck on `scripts/generate_test_media.sh` | Not run: `shellcheck` is not installed |
 | ffmpeg media generation | Not run: `ffmpeg` is not installed |
-| Android install/launch | Not run: device identified only; separate installer step |
+| TV playback controls feature build | Passed: `BUILD SUCCESSFUL`, 42 tests, 0 failed, lint 0; see above |
+| Android install/foreground launch | Passed: `adb install -r` of the `armeabi-v7a` feature APK and foreground launch, reported by the deployment step; saved preferences preserved. No remote/control exercise. |
 | Emulator | Not run: KVM is not accessible to this user |
 
 Without generated media, the server still runs, but `/media/...` playback
@@ -125,13 +165,19 @@ fixtures return 404. Media-dependent playback is **Blocked**, not Failed.
 
 ## Runtime status
 
-No Android runtime check has been performed. The following are **unverified**:
+No Android player control has been exercised. Installation and a foreground
+launch were reported, but no remote key, overlay, track or playback check was
+run. The following are **unverified**:
 
 - URL persistence across force-stop/process death, including a URL with a token;
 - native playlist/channel loading from M3U/HLS, including relative references;
 - TV remote focus, D-pad navigation, Back handling and retry;
+- the transport overlay, long-press menu, track selection and Back layering;
+- seekability handling for unseekable or unknown-duration streams;
 - HTTPS playback and platform-CA coverage, including the fail-closed path;
 - actual device backup exclusion, logcat redaction, and playback behavior.
 
 The manual checks in [TESTING.md](TESTING.md) remain unexecuted. A successful
-build or lint result does not verify any of the runtime items above.
+build or lint result does not verify any of the runtime items above. The
+install/foreground launch does not verify them either; it only shows the APK
+installs and starts on the identified device.

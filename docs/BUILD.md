@@ -201,8 +201,9 @@ device model or host CPU:
 
 The identified device is a Chromecast `sabrina` on Android 14 (API 34) that
 reports **`armeabi-v7a,armeabi` only** (32-bit userspace). Its correct artifact
-is therefore `app-armeabi-v7a-debug.apk`. The app has not been installed or run
-on it. Installing a mismatched split can fail with
+is therefore `app-armeabi-v7a-debug.apk`. The feature APK has been installed
+and launched to the foreground on it; no control test has been run there.
+Installing a mismatched split can fail with
 `INSTALL_FAILED_NO_MATCHING_ABIS`; it is not a graceful fallback.
 
 ### Emulator is optional and blocked in this environment

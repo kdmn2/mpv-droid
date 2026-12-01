@@ -6,14 +6,15 @@ one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
 > **Status: build verification passed; runtime unverified.**
-> A forced rerun of debug assembly, unit tests and lint reported
-> `BUILD SUCCESSFUL` (24 tests passed, lint clean). The debug build now emits
-> one APK per ABI instead of a universal APK; see
-> [docs/VERIFICATION.md](docs/VERIFICATION.md). A 32-bit-only Chromecast
-> (`sabrina`, Android 14/API 34, `ro.product.cpu.abilist` =
-> `armeabi-v7a,armeabi`) has been identified, but the app has **not** been
-> installed or run on it. There has been no physical-device or emulator run, so
-> nothing here is a runtime or distribution claim. See
+> A feature build of debug assembly, unit tests and lint reported
+> `BUILD SUCCESSFUL` (42 tests passed, 0 failed, lint clean), built
+> 2026-12-01 19:41 UTC. The debug build emits one APK per ABI instead of a
+> universal APK; see [docs/VERIFICATION.md](docs/VERIFICATION.md). A 32-bit-only
+> Chromecast (`sabrina`, Android 14/API 34, `ro.product.cpu.abilist` =
+> `armeabi-v7a,armeabi`) has the feature APK installed and launched to the
+> foreground, with saved preferences preserved, but no remote or player-control
+> behavior has been exercised. There is no recorded emulator run, so nothing
+> here is a runtime or distribution claim for the controls. See
 > [docs/TESTING.md](docs/TESTING.md) for the checks still to run.
 
 ## Scope
@@ -45,6 +46,39 @@ and FFmpeg.
   completes before playback starts.
 - API 33+ Back uses `OnBackInvokedCallback`; older APIs use `onBackPressed`.
   Both call the same handler.
+
+## TV playback controls (implemented; not runtime tested)
+
+The player controls are app-side UI only: the published libmpv AAR, mpv itself
+and mpv's configuration stay unchanged. The app continues to set `config=no`,
+`load-scripts=no` and `osc=no`, so no mpv Lua script or OSC asset is loaded. The
+overlay's visual design is inspired by mpv-osc-modern, but no mpv-osc-modern
+code, font, image or Lua file is imported.
+
+- In normal playback a short OK press toggles pause/play on key release, so a
+  long press does not also toggle pause. When the transport is visible, short OK
+  activates the focused transport button instead.
+- A long OK press opens the native Playback menu with Audio, Subtitles, Video
+  and Channels entries. It does not pause playback and does not repeat.
+- Up shows the bottom transport: play/pause, time display, -10 s / +10 s,
+  Tracks and Channels. Down hides it.
+- Down must not be consumed inside the menu: vertical D-pad movement there
+  navigates the list.
+- Back moves one layer at a time: a track category returns to the menu root,
+  then closes the menu, then hides the transport. With nothing open it keeps the
+  existing flow: player -> channel list when channels exist (otherwise URL),
+  list -> URL, URL -> exit.
+- Track categories list Off, Auto and the tracks mpv actually reports, mark the
+  current value, and show `No tracks reported by this stream` when a category is
+  empty. The choice is per stream and is not persisted.
+- Timeline seeking is disabled when mpv reports an unseekable stream or no
+  known duration. Unknown duration does not by itself mean the stream is live,
+  so the UI does not label such streams as live broadcasts.
+- The transport has no timed auto-hide; it is dismissed with Down or Back.
+
+These are source behavior descriptions, not evidence that any control works on
+a device. The focused runtime checks remain in
+[docs/TESTING.md](docs/TESTING.md).
 
 ## Android configuration
 
@@ -136,15 +170,18 @@ adb shell getprop ro.product.cpu.abilist
 
 The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `armeabi-v7a,armeabi`, so its installable artifact is
-`app-armeabi-v7a-debug.apk`. It has not been installed or run. Installing the
-wrong APK is not gracefully handled by Android: it can fail with
+`app-armeabi-v7a-debug.apk`. That APK has been installed and launched to the
+foreground there, but no remote or player-control test has been run. Installing
+the wrong APK is not gracefully handled by Android: it can fail with
 `INSTALL_FAILED_NO_MATCHING_ABIS`.
 
 Convenience copies in the repository root use unambiguous names:
-`mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. The
-older `mpv-droid-debug.apk` in the root is the **historical universal**
-all-four-ABI build (110.6 MiB); it is obsolete for this split build and must
-not be shipped as the current artifact.
+`mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. They are
+from an earlier split build, not the current 19:41 UTC feature build, and were
+not overwritten. Use the files under `app/build/outputs/apk/debug/` for the
+current feature build. The older `mpv-droid-debug.apk` in the root is the
+**historical universal** all-four-ABI build (110.6 MiB); it is obsolete and must
+not be shipped as a current artifact.
 
 Choose one path:
 
@@ -177,8 +214,10 @@ fi
 ```
 
 The JVM unit tests cover the pure helpers (`CaPem`, `ChannelLabels`,
-`UrlValidator`); they do **not** load the Android `libmpv` library or exercise
-the UI. The fixture tests and server do not require ffmpeg.
+`UrlValidator`, and the `PlaybackControls` models for center-press timing, track
+lists and time formatting); they do **not** load the Android `libmpv` library,
+exercise the UI, or prove long-press, focus or track behavior on a device. The
+fixture tests and server do not require ffmpeg.
 
 The emulator path requires KVM and an actually listed Android TV x86_64 system
 image; do not assume an API 37 TV image exists. This environment has no emulator
