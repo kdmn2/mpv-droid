@@ -1,16 +1,17 @@
 # Testing and manual checklist
 
-> **Build verification passed; manual/runtime checks remain unexecuted.** An
-> independent builder rerun reported a successful debug build, 24 passing unit
-> tests and clean lint; see [VERIFICATION.md](VERIFICATION.md). No
-> physical-device or emulator run has been performed. Leave the manual result
-> fields blank until a check is actually executed. Do not record fixture-server
-> results as Android tests.
+> **Build verification passed; manual/runtime checks remain unexecuted.** A
+> forced rerun reported a successful debug build with per-ABI split APKs, 24
+> passing unit tests and clean lint; see [VERIFICATION.md](VERIFICATION.md). A
+> 32-bit-only Chromecast has been identified (`sabrina`, Android 14/API 34,
+> `armeabi-v7a,armeabi`), but no APK has been installed or run on it. Leave the
+> manual result fields blank until a check is actually executed. Do not record
+> fixture-server results as Android tests.
 
 ## Linux test paths and host checks
 
-`app-debug.apk` is an Android package. It cannot be run by a desktop Linux `mpv`
-and this project has no desktop Linux target. Use the narrowest path that
+The per-ABI APK is an Android package. It cannot be run by a desktop Linux
+`mpv` and this project has no desktop Linux target. Use the narrowest path that
 answers the question:
 
 | Path | Requires | What it can verify | What it cannot verify |
@@ -26,10 +27,11 @@ ShellCheck step, is in [the README](../README.md#testing-on-a-linux-host).
 Toolchain paths and SDK/JDK setup are in [BUILD.md](BUILD.md). The unit tests
 cover only pure JVM helpers; they do not load Android `libmpv` or prove playback.
 
-**No runtime instruction in this document was executed for this checkout.** No
-adb device was attached, no emulator package or system image was installed, and
-KVM is not usable by the current user. Treat all results below as blank until a
-check is actually run.
+**No runtime instruction in this document was executed for this checkout.** A
+paired device is now reachable, but no APK was installed or launched, no
+emulator package or system image was installed, and KVM is not usable by the
+current user. Treat all runtime results below as blank until a check is
+actually run.
 
 The user-facing behaviors that must be checked are:
 
@@ -248,7 +250,11 @@ in [VERIFICATION.md](VERIFICATION.md):
 # Values from the checkout at the time of writing; confirm if the build changes.
 PKG='dev.kdmn.mpvdroid'
 ACTIVITY='dev.kdmn.mpvdroid/.MainActivity'
-APK='app/build/outputs/apk/debug/app-debug.apk'
+# Choose from the device's abilist (do not infer from host CPU/model):
+#   armeabi-v7a,armeabi  -> app-armeabi-v7a-debug.apk
+#   arm64-v8a,...        -> app-arm64-v8a-debug.apk
+#   x86_64,...           -> app-x86_64-debug.apk
+APK='app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk'
 
 adb devices -l
 adb shell getprop ro.product.cpu.abi
@@ -261,9 +267,12 @@ adb shell am start -n "$ACTIVITY"
 `ACTIVITY` is the exported launcher activity declared in
 `app/src/main/AndroidManifest.xml`; re-check it there if the manifest changes.
 Do not assume the device is `arm64-v8a`. If the device reports only
-`armeabi-v7a`, verify that the 32-bit native libraries are installed. The build
-should package both ARM ABIs; see [BUILD.md](BUILD.md) and
-[ARCHITECTURE.md](ARCHITECTURE.md).
+`armeabi-v7a` (as the identified Chromecast `sabrina` on Android 14/API 34
+does), use `app-armeabi-v7a-debug.apk`. A 64-bit-capable Chromecast that runs a
+32-bit userspace must still get the 32-bit APK. Android may reject a mismatched
+APK with `INSTALL_FAILED_NO_MATCHING_ABIS`; there is no automatic fallback.
+The app has not been installed on the identified device. See
+[BUILD.md](BUILD.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## End-to-end smoke sequence (emulator or adb device)
 
@@ -285,7 +294,8 @@ python3 scripts/fixture_server.py --port 8765 \
 source "$HOME/.local/opt/android-toolchain/env.sh"
 PKG='dev.kdmn.mpvdroid'
 ACTIVITY='dev.kdmn.mpvdroid/.MainActivity'
-APK='app/build/outputs/apk/debug/app-debug.apk'
+# Select by `adb shell getprop ro.product.cpu.abilist`; this Chromecast is 32-bit-only.
+APK='app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk'
 BASE='http://127.0.0.1:8765'   # emulator without adb reverse: http://10.0.2.2:8765
 
 adb devices -l
@@ -554,17 +564,22 @@ Result: `__________`
 
 ### T8 - ABI and install sanity
 
+Each split APK contains exactly one ABI. Choose the APK from the device list:
+
 ```bash
 adb shell getprop ro.product.cpu.abilist
 adb shell dumpsys package "$PKG" | grep -i primaryCpuAbi
 unzip -l "$APK" | grep 'lib/'
 ```
 
-Expected: the APK contains both ARM ABIs, and the installed package's primary
-ABI is in the device's supported list. The current build configuration also
-lists x86 and x86_64, which is allowed; the ARM libraries are the requirement.
-A 64-bit-capable Chromecast that runs a 32-bit OS must still get an installable
-32-bit library.
+Expected: the single `lib/<abi>/` directory in the selected APK matches an ABI
+in the device's supported list, and the installed package's primary ABI is also
+in that list. The identified Chromecast reports `armeabi-v7a,armeabi`, so its
+APK is `app-armeabi-v7a-debug.apk`; it contains only
+`lib/armeabi-v7a/`, not both ARM ABIs. A 64-bit-capable Chromecast that runs a
+32-bit OS must still get the 32-bit library. Installing the wrong split may
+fail with `INSTALL_FAILED_NO_MATCHING_ABIS`; do not assume Android will fall
+back.
 
 Result: `__________`
 
@@ -610,8 +625,9 @@ None of these are runtime/device tests.
 | App build | Passed: independent rerun, `BUILD SUCCESSFUL`; see [VERIFICATION.md](VERIFICATION.md) |
 | App unit tests | Passed: 24 tests, 0 failed on the independent rerun |
 | App lint | Passed: 0 errors, 0 warnings on the independent rerun |
-| APK packaging | Passed: all four ABIs, 10 `.so` per ABI, `zipalign -c -P16` |
-| Physical device / emulator | Not run: no adb device; KVM inaccessible |
+| APK packaging | Passed: three per-ABI splits, one ABI and 10 `.so` each, `zipalign -c -P16` |
+| Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only |
+| Physical device / emulator | Not run: app not installed/launched; KVM inaccessible |
 
 ## Reporting failures
 

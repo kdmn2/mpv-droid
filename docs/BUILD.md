@@ -115,7 +115,20 @@ in [VERIFICATION.md](VERIFICATION.md); reproduce with:
 ```bash
 ./gradlew --version
 ./gradlew :app:assembleDebug --no-daemon --stacktrace
+ls -l app/build/outputs/apk/debug/*.apk
 ```
+
+The debug variant emits a per-ABI split, not `app-debug.apk`:
+
+| File | Target |
+|---|---|
+| `app-armeabi-v7a-debug.apk` | 32-bit-only ARM devices |
+| `app-arm64-v8a-debug.apk` | 64-bit ARM userspaces; no 32-bit library fallback |
+| `app-x86_64-debug.apk` | x86_64 emulator only |
+
+`x86` is intentionally not packaged. There is no universal APK; a device
+receives only the ABI it declares. Choosing incorrectly is not harmless:
+Android can reject the install with `INSTALL_FAILED_NO_MATCHING_ABIS`.
 
 Common checks after a successful debug build:
 
@@ -132,15 +145,22 @@ Android `libmpv`, see [TESTING.md](TESTING.md#linux-test-paths-and-host-checks).
 
 ### Check the packaged ABIs
 
-After a successful debug build:
+After a successful debug build, each split must contain exactly one `lib/`
+ABI directory and 10 `.so` files:
 
 ```bash
-unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/'
+for f in app/build/outputs/apk/debug/*.apk; do
+  echo "== $f"
+  unzip -l "$f" | grep 'lib/'
+done
 ```
 
-Expected at minimum: `lib/arm64-v8a/` and `lib/armeabi-v7a/`. The current build
-configuration also lists x86 and x86_64; x86_64 is optional for emulator use.
-See the ABI note in [ARCHITECTURE.md](ARCHITECTURE.md).
+Expected: `app-armeabi-v7a-debug.apk` contains only `lib/armeabi-v7a/`,
+`app-arm64-v8a-debug.apk` only `lib/arm64-v8a/`, and
+`app-x86_64-debug.apk` only `lib/x86_64/`. The native libraries are stored
+uncompressed (`extractNativeLibs=false`), which avoids a second extracted copy
+in app data. A per-ABI APK is still not a measured installed-footprint claim:
+ART compilation and app data add usage on top of the APK size.
 
 ### Check backup and logging settings
 
@@ -149,7 +169,7 @@ Manifest-level check (path to `aapt2` depends on installed build-tools):
 
 ```bash
 "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump xmltree \
-  --file AndroidManifest.xml app/build/outputs/apk/debug/app-debug.apk |
+  --file AndroidManifest.xml app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk |
   grep -i allowBackup
 ```
 
@@ -172,8 +192,18 @@ adb shell getprop ro.build.version.sdk
 ```
 
 Do not assume a Chromecast or TV is arm64. A 64-bit CPU may run a 32-bit
-Android userspace, so both ARM ABIs should be packaged and the installed APK
-should match the queried ABI list.
+Android userspace. Choose the APK from the queried `abilist`, not from the
+device model or host CPU:
+
+- `armeabi-v7a,armeabi` → `app-armeabi-v7a-debug.apk`
+- `arm64-v8a,armeabi-v7a,...` → `app-arm64-v8a-debug.apk`
+- `x86_64,...` → `app-x86_64-debug.apk` (emulator only)
+
+The identified device is a Chromecast `sabrina` on Android 14 (API 34) that
+reports **`armeabi-v7a,armeabi` only** (32-bit userspace). Its correct artifact
+is therefore `app-armeabi-v7a-debug.apk`. The app has not been installed or run
+on it. Installing a mismatched split can fail with
+`INSTALL_FAILED_NO_MATCHING_ABIS`; it is not a graceful fallback.
 
 ### Emulator is optional and blocked in this environment
 

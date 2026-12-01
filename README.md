@@ -6,11 +6,15 @@ one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
 > **Status: build verification passed; runtime unverified.**
-> An independent forced rerun of debug assembly, unit tests and lint reported
-> `BUILD SUCCESSFUL` (24 tests passed, lint clean). There has been no
-> physical-device or emulator run, so nothing here is a runtime or distribution
-> claim. See [docs/VERIFICATION.md](docs/VERIFICATION.md) for the recorded
-> results and [docs/TESTING.md](docs/TESTING.md) for the checks still to run.
+> A forced rerun of debug assembly, unit tests and lint reported
+> `BUILD SUCCESSFUL` (24 tests passed, lint clean). The debug build now emits
+> one APK per ABI instead of a universal APK; see
+> [docs/VERIFICATION.md](docs/VERIFICATION.md). A 32-bit-only Chromecast
+> (`sabrina`, Android 14/API 34, `ro.product.cpu.abilist` =
+> `armeabi-v7a,armeabi`) has been identified, but the app has **not** been
+> installed or run on it. There has been no physical-device or emulator run, so
+> nothing here is a runtime or distribution claim. See
+> [docs/TESTING.md](docs/TESTING.md) for the checks still to run.
 
 ## Scope
 
@@ -51,11 +55,13 @@ and FFmpeg.
 | `buildToolsVersion` | 37.0.0 | Pinned in the current build file |
 | Android Gradle Plugin | 9.5.3 | Release notes checked 2026-12-01 |
 | Gradle | 9.9.3 | Current release, wrapper checksum pinned |
-| JDK | 21 | Above AGP 9.5's documented minimum/default of 17; build verification pending |
+| JDK | 21 | Above AGP 9.5's documented minimum/default of 17; build passed |
 | libmpv | `dev.jdtech.mpv:libmpv:1.1.0` | AAR; bundled mpv 0.42.0 |
+| APK ABI splits | `arm64-v8a`, `armeabi-v7a`, `x86_64` | One APK per ABI, no universal APK |
 
-These are the current build-file values, not a passing build report. See
-[docs/BUILD.md](docs/BUILD.md).
+These are the current build-file values and the configuration that produced the
+recorded debug build. See [docs/BUILD.md](docs/BUILD.md) and
+[docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## Security and privacy summary
 
@@ -113,8 +119,34 @@ empty playlists, are in [docs/TESTING.md](docs/TESTING.md).
 
 ## Testing on a Linux host
 
-`app-debug.apk` is an Android package: the host's desktop `mpv` cannot execute
-it, and `assembleDebug` does not produce a Linux executable. Choose one path:
+Each per-ABI APK is an Android package: the host's desktop `mpv` cannot execute
+it, and `assembleDebug` does not produce a Linux executable.
+
+The debug build emits **one APK per ABI** (there is no universal
+`app-debug.apk`): `app-arm64-v8a-debug.apk`, `app-armeabi-v7a-debug.apk` and
+`app-x86_64-debug.apk` under `app/build/outputs/apk/debug/`. Select by the
+device's supported ABI list, not the host CPU:
+
+```bash
+adb shell getprop ro.product.cpu.abilist
+# armeabi-v7a,armeabi                  -> app-armeabi-v7a-debug.apk
+# arm64-v8a,armeabi-v7a,...             -> app-arm64-v8a-debug.apk
+# x86_64,...                            -> app-x86_64-debug.apk
+```
+
+The identified Chromecast (`sabrina`, Android 14/API 34) reports only
+`armeabi-v7a,armeabi`, so its installable artifact is
+`app-armeabi-v7a-debug.apk`. It has not been installed or run. Installing the
+wrong APK is not gracefully handled by Android: it can fail with
+`INSTALL_FAILED_NO_MATCHING_ABIS`.
+
+Convenience copies in the repository root use unambiguous names:
+`mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. The
+older `mpv-droid-debug.apk` in the root is the **historical universal**
+all-four-ABI build (110.6 MiB); it is obsolete for this split build and must
+not be shipped as the current artifact.
+
+Choose one path:
 
 | Path | What it exercises | Limits |
 |---|---|---|

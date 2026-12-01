@@ -1,9 +1,10 @@
 # Architecture
 
-> Status: current source design. The app implementation is present, and an
-> independent builder rerun reported a successful debug build, unit tests and
-> lint. There has still been no device/emulator run, so this is not evidence
-> that any runtime behavior works. See [VERIFICATION.md](VERIFICATION.md).
+> Status: current source design. The debug build, unit tests and lint pass with
+> per-ABI split APKs. A 32-bit-only Chromecast has been identified, but there
+> has still been no install, launch or device/emulator run, so this is not
+> evidence that any runtime behavior works. See
+> [VERIFICATION.md](VERIFICATION.md).
 
 ## Shape
 
@@ -135,17 +136,16 @@ implementation of playlist semantics.
 
 ## ABI and packaging
 
-The build must package at least both ARM ABIs available in the AAR:
+The build emits one APK per ABI from the AAR's native libraries:
 
 - `arm64-v8a`
 - `armeabi-v7a`
+- `x86_64` (emulator use)
 
-The current app build configuration also lists `x86` and `x86_64`; the
-independently built APK was reported to contain all four ABIs, with 10 `.so`
-files per ABI. The x86_64 library can support an optional emulator, but no
-emulator run has been performed. Packaging an ABI does not prove that every
-device should receive it; installation still depends on the device's supported
-ABI list.
+`x86` is not packaged. There is no universal APK. The independently built
+split APKs each contained 10 `.so` files for exactly one ABI. Splitting does
+not prove that every device should receive every ABI; installation still
+depends on the device's supported ABI list.
 
 Do not assume a physical Chromecast or other Android TV device is arm64 just
 because its CPU supports 64-bit. A 64-bit-capable SoC can run a 32-bit Android
@@ -157,9 +157,14 @@ adb shell getprop ro.product.cpu.abilist
 adb shell getprop ro.build.version.sdk
 ```
 
-The independently built debug APK was reported to contain all four ABIs and
-10 `.so` files per ABI. Re-check with `unzip -l ... | grep 'lib/'` if you rebuild
-from a different tree; see [VERIFICATION.md](VERIFICATION.md).
+The identified Chromecast (`sabrina`, Android 14/API 34) reports only
+`armeabi-v7a,armeabi`, so `app-armeabi-v7a-debug.apk` is its installable
+artifact. The app has not been installed or launched on it. A mismatched APK
+may be rejected by Android with `INSTALL_FAILED_NO_MATCHING_ABIS`; do not
+assume a fallback.
+
+Re-check a split with `unzip -l ... | grep 'lib/'` if you rebuild from a
+different tree; see [VERIFICATION.md](VERIFICATION.md).
 
 ## TV and remote expectations
 

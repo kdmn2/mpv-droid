@@ -15,11 +15,19 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+    }
 
-        // The prebuilt AAR contains all four ABIs. Keeping all of them makes the
-        // same APK usable on TV boxes, phones and emulators.
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+    // The prebuilt AAR ships all four ABIs. Do not use ndk.abiFilters here:
+    // with AGP, filters plus splits conflict and a filter-only build produces
+    // one universal APK with every native library (~110 MiB). Instead, emit one
+    // APK per supported ABI. x86 is omitted because it is not a practical
+    // target for the current TV/phone builds; x86_64 remains for emulators.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
         }
     }
 
