@@ -5,6 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import dev.jdtech.mpv.MPVLib
+import dev.kdmn.mpvdroid.core.DiagnosticPropertySource
+import dev.kdmn.mpvdroid.core.PlaybackDiagnostics
+import dev.kdmn.mpvdroid.core.PlaybackDiagnosticsReader
 import dev.kdmn.mpvdroid.core.PlaybackStatus
 import dev.kdmn.mpvdroid.core.TrackInfo
 import dev.kdmn.mpvdroid.core.TrackKind
@@ -261,6 +264,34 @@ class MpvController(
             paused = library.getPropertyBoolean("pause") ?: false,
             seekable = library.getPropertyBoolean("seekable") ?: false,
         )
+    }
+
+    /**
+     * Reads a read-only diagnostics snapshot for the stats overlay.
+     *
+     * This performs no observation and starts no ticker: the UI only calls it
+     * while the diagnostics view is visible. Only the fixed property names in
+     * [PlaybackDiagnosticsReader] are read; missing values stay absent.
+     */
+    fun readDiagnostics(): PlaybackDiagnostics {
+        val library = mpv
+        if (!started || released || library == null) return PlaybackDiagnostics()
+
+        return try {
+            val source = object : DiagnosticPropertySource {
+                override fun string(name: String): String? =
+                    library.getPropertyString(name)
+
+                override fun double(name: String): Double? =
+                    library.getPropertyDouble(name)
+
+                override fun long(name: String): Long? =
+                    library.getPropertyInt(name)?.toLong()
+            }
+            PlaybackDiagnosticsReader.read(source)
+        } catch (_: Throwable) {
+            PlaybackDiagnostics()
+        }
     }
 
     /**

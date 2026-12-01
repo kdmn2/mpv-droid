@@ -6,6 +6,7 @@
     <string name="url_subtitle">Open an HTTP(S) M3U or HLS stream</string>
     <string name="url_hint">https://example.com/playlist.m3u8</string>
     <string name="url_open">Save &amp; open</string>
+    <string name="url_settings">Playback menu settings</string>
     <string name="url_privacy">Only the URL is saved, in this app\'s private storage. Playlist entries and credentials are not saved by this app.</string>
     <string name="url_error_empty">Enter a stream URL.</string>
     <string name="url_error_scheme">Only http:// and https:// URLs are supported.</string>
@@ -35,6 +36,17 @@
     <string name="transport_forward">+10 s</string>
     <string name="transport_tracks">Tracks</string>
     <string name="transport_channels">Channels</string>
+    <string name="transport_settings">Settings</string>
+    <string name="transport_title_default">Current stream</string>
+    <string name="transport_play_description">Play</string>
+    <string name="transport_pause_description">Pause</string>
+    <string name="transport_rewind_description">Rewind 10 seconds</string>
+    <string name="transport_forward_description">Forward 10 seconds</string>
+    <string name="transport_tracks_description">Audio, subtitle and video tracks</string>
+    <string name="transport_channels_description">Channel list</string>
+    <string name="transport_settings_description">Playback menu settings</string>
+    <string name="transport_seek_label">Playback position and seek bar</string>
+    <string name="transport_seek_description">Playback position %1$s of %2$s</string>
     <string name="time_unknown">--:--</string>
 
     <string name="menu_title">Playback menu</string>
@@ -42,6 +54,9 @@
     <string name="menu_subtitles">Subtitles</string>
     <string name="menu_video">Video</string>
     <string name="menu_channels">Channels</string>
+    <string name="menu_stream_information">Stream information</string>
+    <string name="menu_statistics">Statistics</string>
+    <string name="menu_settings">Settings</string>
     <string name="menu_off">Off</string>
     <string name="menu_auto">Auto</string>
     <string name="menu_selected_format">✓ %1$s</string>
@@ -49,5 +64,16 @@
     <string name="menu_channel_count">%1$d</string>
     <string name="menu_channel_none">none</string>
     <string name="menu_no_tracks">No tracks reported by this stream</string>
-    <string name="menu_hint">Back returns to the previous level</string>
+    <string name="menu_hint">Back returns to the previous level. Settings is always available.</string>
+
+    <string name="settings_title">Playback menu settings</string>
+    <string name="settings_subtitle">Choose the items shown in the playback menu. Settings always stays visible so hidden items can be restored.</string>
+    <string name="settings_hint">Back closes settings</string>
+    <string name="settings_save_failed">Could not save this setting. Try again.</string>
+
+    <string name="diagnostics_stream_title">Stream information</string>
+    <string name="diagnostics_statistics_title">Statistics</string>
+    <string name="diagnostics_subtitle">Values reported by mpv for the current stream</string>
+    <string name="diagnostics_empty">No information reported by mpv yet.</string>
+    <string name="diagnostics_hint">Scroll with Up and Down. Back closes this window.</string>
 </resources>

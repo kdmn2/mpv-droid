@@ -5,16 +5,19 @@ A deliberately small Android TV wrapper around
 one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
-> **Status: build verification passed; runtime unverified.**
-> A feature build of debug assembly, unit tests and lint reported
-> `BUILD SUCCESSFUL` (42 tests passed, 0 failed, lint clean), built
-> 2026-12-01 19:41 UTC. The debug build emits one APK per ABI instead of a
-> universal APK; see [docs/VERIFICATION.md](docs/VERIFICATION.md). A 32-bit-only
-> Chromecast (`sabrina`, Android 14/API 34, `ro.product.cpu.abilist` =
-> `armeabi-v7a,armeabi`) has the feature APK installed and launched to the
-> foreground, with saved preferences preserved, but no remote or player-control
-> behavior has been exercised. There is no recorded emulator run, so nothing
-> here is a runtime or distribution claim for the controls. See
+> **Status: latest build passed and installed; features still runtime unverified.**
+> The final playback-menu/diagnostics/seekbar build of debug assembly, unit tests
+> and lint reported `BUILD SUCCESSFUL` (61 tests passed, 0 failed, lint clean) on
+> 2026-12-01; see [docs/VERIFICATION.md](docs/VERIFICATION.md). The debug build
+> emits one APK per ABI instead of a universal APK. The final `armeabi-v7a`
+> artifact is 25,859,053 bytes with SHA-256
+> `430350FB1FBC23C343C9A7F18110414D56E343C11EC99E05B8481FDFED82F07C`.
+> That artifact was installed with `adb install -r` and launched to the
+> foreground on the 32-bit-only Chromecast (`sabrina`, Android 14/API 34,
+> `armeabi-v7a`), with data preserved. **No playback, menu, settings, seekbar,
+> track or remote behavior was tested**, and no logs, screenshots or preference
+> files were read. There is no recorded emulator run, so nothing here is a
+> runtime or distribution claim for any feature. See
 > [docs/TESTING.md](docs/TESTING.md) for the checks still to run.
 
 ## Scope
@@ -28,6 +31,12 @@ and FFmpeg.
 - Direct HLS is handled by mpv/FFmpeg. A URL is not classified by its filename;
   one direct stream is opened per mpv load. Playlist/channel state is read from
   mpv's `playlist`-related properties after mpv has loaded the URL.
+- Channel grouping is **not supported**. The channel list is flat. This was
+  checked against the bundled mpv 0.42: its playlist loader
+  (`demux_playlist.c`) keeps only the `EXTINF` title and discards
+  `group-title`/`tvg-*` attributes and `#EXTGRP`, and the `playlist*`
+  properties expose no group name. No custom M3U/M3U8 parser was added to
+  recover grouping.
 
 ## Playback behavior in source
 
@@ -58,10 +67,16 @@ code, font, image or Lua file is imported.
 - In normal playback a short OK press toggles pause/play on key release, so a
   long press does not also toggle pause. When the transport is visible, short OK
   activates the focused transport button instead.
-- A long OK press opens the native Playback menu with Audio, Subtitles, Video
-  and Channels entries. It does not pause playback and does not repeat.
+- A long OK press opens the native Playback menu with Audio, Subtitles, Video,
+  Channels, Stream information and Statistics entries (filtered by the
+  visibility settings), plus Settings. It does not pause playback and does not
+  repeat.
 - Up shows the bottom transport: play/pause, time display, -10 s / +10 s,
-  Tracks and Channels. Down hides it.
+  Tracks, Channels and Settings.
+- Down is context-sensitive, not a single global hide. From the focused
+  timeline it moves focus to the play/pause button row; from a focused
+  transport button it hides the transport. Up from any transport button returns
+  to the timeline. This button-row exception is part of the remote contract.
 - Down must not be consumed inside the menu: vertical D-pad movement there
   navigates the list.
 - Back moves one layer at a time: a track category returns to the menu root,
@@ -72,12 +87,67 @@ code, font, image or Lua file is imported.
   current value, and show `No tracks reported by this stream` when a category is
   empty. The choice is per stream and is not persisted.
 - Timeline seeking is disabled when mpv reports an unseekable stream or no
-  known duration. Unknown duration does not by itself mean the stream is live,
-  so the UI does not label such streams as live broadcasts.
-- The transport has no timed auto-hide; it is dismissed with Down or Back.
+  known duration: the -10 s/+10 s buttons are disabled and seekbar key seeks are
+  no-ops. The seekbar stays visible and focusable. Unknown duration does not by
+  itself mean the stream is live, so the UI does not label such streams as live
+  broadcasts.
+- The transport has no timed auto-hide; it is dismissed with Down from a
+  focused transport button or with Back.
 
 These are source behavior descriptions, not evidence that any control works on
 a device. The focused runtime checks remain in
+[docs/TESTING.md](docs/TESTING.md).
+
+## Configurable menu, diagnostics and transport (implemented; not runtime tested)
+
+This section covers the second UI pass included in the final 61-test build. It
+is implemented in source and compiled and the APK was installed and launched,
+but no menu or control interaction has been exercised on a device or remote, so
+none of the feature behavior here is a runtime claim.
+
+- **Configurable playback menu.** Audio, Subtitles, Video, Channels, Stream
+  information and Statistics can each be hidden from the playback menu. Each
+  choice is one boolean in the app-private preference file `mpv_droid_menu`
+  under a `visible_<stable-id>` key; a missing value means visible, and writes
+  use `commit()` so a toggle survives an immediate process kill. Stable ids are
+  `audio`, `subtitles`, `video`, `channels`, `stream_information` and
+  `statistics`; renaming one would make a hidden entry visible again on upgrade.
+  The Settings entry is always shown, so hiding every item still leaves a way
+  to restore them.
+- **Settings is always reachable.** It opens from the URL screen before any
+  stream is loaded, from the playback menu, and from a Settings button on the
+  transport overlay. Back closes Settings and returns to where it was opened.
+- **Native Stream information / Statistics.** These are app-side windows, not
+  an mpv OSD or Lua script. They read a fixed whitelist of scalar mpv
+  properties: codecs, resolution, pixel format, frame rates, `hwdec-current`,
+  sample rate/channel count, and live counters such as A/V sync, frame drops,
+  cache duration/speed and bitrates. Stream information is a one-shot snapshot;
+  Statistics refreshes on a ticker while its window is open. Values are omitted
+  when missing, invalid or out of range instead of being guessed. They
+  deliberately do **not** show source URLs, paths, filenames, raw metadata,
+  tags or logs. CPU/GPU
+  utilisation, temperature and similar system statistics are **unavailable**:
+  the published libmpv AAR does not expose them, so there are no such rows.
+- **Transport polish.** Transport buttons gain vector icons plus text labels,
+  and the progress indicator becomes a focusable `SeekBar`. A focused seekbar
+  treats D-pad Left/Right as fixed -10 s/+10 s seeks; touch seeking maps the
+  drag position to the duration. Down from the focused timeline moves focus to
+  the play/pause button row; Down from a focused transport button hides the
+  transport, and Up from any button returns to the timeline. Focus is not
+  trapped at either end of the button row.
+  The visual direction is inspired by mpv-osc-modern, but no mpv-osc-modern
+  code, Lua script, font or image is imported. mpv itself is unchanged and
+  still runs with `config=no`, `load-scripts=no` and `osc=no`; the new icons are
+  local app vector drawables and add no new dependency.
+- **Lifecycle and focus.** Panels survive a lifecycle stop with their timers
+  paused, and resume restores focus to the topmost visible layer and restarts
+  only the visible tickers. An mpv failure that arrives while the player is
+  hidden is kept pending and shown on the current screen instead of the hidden
+  player. A Settings write that fails reverts the toggle and shows a Toast.
+
+The final build's 61 JVM unit tests include 13 for the diagnostics reader and
+6 for the settings enum/stable ids, in addition to the earlier 42. Manual
+runtime checks for all of the above remain unexecuted; see
 [docs/TESTING.md](docs/TESTING.md).
 
 ## Android configuration
@@ -170,16 +240,17 @@ adb shell getprop ro.product.cpu.abilist
 
 The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `armeabi-v7a,armeabi`, so its installable artifact is
-`app-armeabi-v7a-debug.apk`. That APK has been installed and launched to the
-foreground there, but no remote or player-control test has been run. Installing
-the wrong APK is not gracefully handled by Android: it can fail with
+`app-armeabi-v7a-debug.apk`. The earlier 42-test version of that artifact was
+installed and launched to the foreground there; the latest build has not been
+installed. No remote or player-control test has been run. Installing the wrong
+APK is not gracefully handled by Android: it can fail with
 `INSTALL_FAILED_NO_MATCHING_ABIS`.
 
 Convenience copies in the repository root use unambiguous names:
 `mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. They are
-from an earlier split build, not the current 19:41 UTC feature build, and were
-not overwritten. Use the files under `app/build/outputs/apk/debug/` for the
-current feature build. The older `mpv-droid-debug.apk` in the root is the
+from an earlier split build, not the latest incremental build, and were not
+overwritten. Use the files under `app/build/outputs/apk/debug/` for the latest
+build. The older `mpv-droid-debug.apk` in the root is the
 **historical universal** all-four-ABI build (110.6 MiB); it is obsolete and must
 not be shipped as a current artifact.
 
@@ -214,10 +285,12 @@ fi
 ```
 
 The JVM unit tests cover the pure helpers (`CaPem`, `ChannelLabels`,
-`UrlValidator`, and the `PlaybackControls` models for center-press timing, track
-lists and time formatting); they do **not** load the Android `libmpv` library,
-exercise the UI, or prove long-press, focus or track behavior on a device. The
-fixture tests and server do not require ffmpeg.
+`UrlValidator`, the `PlaybackControls` models for center-press timing, track
+lists and time formatting, plus `ContextMenuFeatures` and
+`PlaybackDiagnostics`); they do **not** load the Android `libmpv` library,
+exercise the UI, or prove long-press, focus, diagnostics or track behavior on a
+device. The latest build ran 61 tests (0 failed). The fixture tests and server
+do not require ffmpeg.
 
 The emulator path requires KVM and an actually listed Android TV x86_64 system
 image; do not assume an API 37 TV image exists. This environment has no emulator

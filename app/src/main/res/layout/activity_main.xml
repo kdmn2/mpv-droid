@@ -75,8 +75,21 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
+                android:nextFocusDown="@id/urlSettingsButton"
                 android:nextFocusUp="@id/urlInput"
                 android:text="@string/url_open" />
+
+            <Button
+                android:id="@+id/urlSettingsButton"
+                style="@style/Widget.MpvDroid.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:contentDescription="@string/url_settings"
+                android:drawableStart="@drawable/ic_settings"
+                android:drawablePadding="12dp"
+                android:nextFocusUp="@id/openButton"
+                android:text="@string/url_settings" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -191,15 +204,28 @@
             android:layout_gravity="bottom"
             android:layout_marginStart="@dimen/screen_horizontal_padding"
             android:layout_marginEnd="@dimen/screen_horizontal_padding"
-            android:layout_marginBottom="24dp"
-            android:background="@drawable/panel_background"
+            android:layout_marginBottom="32dp"
+            android:background="@drawable/osc_background"
+            android:clipToPadding="false"
             android:orientation="vertical"
-            android:padding="20dp"
+            android:padding="24dp"
             android:visibility="gone">
+
+            <TextView
+                android:id="@+id/transportTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/transport_title_default"
+                android:textColor="@color/text"
+                android:textSize="19sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -207,28 +233,38 @@
                     android:id="@+id/transportPosition"
                     android:layout_width="72dp"
                     android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
                     android:text="@string/time_unknown"
                     android:textColor="@color/text"
                     android:textSize="16sp" />
 
-                <ProgressBar
+                <SeekBar
                     android:id="@+id/transportProgress"
-                    style="?android:attr/progressBarStyleHorizontal"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="48dp"
                     android:layout_marginStart="12dp"
                     android:layout_marginEnd="12dp"
                     android:layout_weight="1"
-                    android:indeterminate="false"
+                    android:background="@drawable/seek_focus_background"
+                    android:contentDescription="@string/transport_seek_label"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
                     android:max="1000"
+                    android:nextFocusDown="@id/playPauseButton"
+                    android:paddingStart="8dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="8dp"
                     android:progress="0"
-                    android:progressBackgroundTint="@color/stroke"
-                    android:progressTint="@color/accent" />
+                    android:progressDrawable="@drawable/seek_progress"
+                    android:splitTrack="false"
+                    android:thumb="@drawable/seek_thumb" />
 
                 <TextView
                     android:id="@+id/transportDuration"
                     android:layout_width="72dp"
                     android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
                     android:gravity="end"
                     android:text="@string/time_unknown"
                     android:textColor="@color/text_dim"
@@ -238,7 +274,9 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:gravity="center"
                 android:orientation="horizontal">
 
@@ -247,10 +285,12 @@
                     style="@style/Widget.MpvDroid.TransportButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:nextFocusLeft="@id/channelsButton"
+                    android:contentDescription="@string/transport_pause_description"
+                    android:drawableTop="@drawable/ic_pause"
+                    android:nextFocusLeft="@id/settingsButton"
+                    android:nextFocusUp="@id/transportProgress"
                     android:text="@string/transport_pause" />
 
                 <Button
@@ -258,9 +298,11 @@
                     style="@style/Widget.MpvDroid.TransportButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:minWidth="0dp"
+                    android:contentDescription="@string/transport_rewind_description"
+                    android:drawableTop="@drawable/ic_rewind"
+                    android:nextFocusUp="@id/transportProgress"
                     android:text="@string/transport_rewind" />
 
                 <Button
@@ -268,9 +310,11 @@
                     style="@style/Widget.MpvDroid.TransportButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:minWidth="0dp"
+                    android:contentDescription="@string/transport_forward_description"
+                    android:drawableTop="@drawable/ic_forward"
+                    android:nextFocusUp="@id/transportProgress"
                     android:text="@string/transport_forward" />
 
                 <Button
@@ -278,9 +322,11 @@
                     style="@style/Widget.MpvDroid.TransportButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:minWidth="0dp"
+                    android:contentDescription="@string/transport_tracks_description"
+                    android:drawableTop="@drawable/ic_tracks"
+                    android:nextFocusUp="@id/transportProgress"
                     android:text="@string/transport_tracks" />
 
                 <Button
@@ -288,10 +334,24 @@
                     style="@style/Widget.MpvDroid.TransportButton"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:minWidth="0dp"
-                    android:nextFocusRight="@id/playPauseButton"
+                    android:contentDescription="@string/transport_channels_description"
+                    android:drawableTop="@drawable/ic_channels"
+                    android:nextFocusUp="@id/transportProgress"
                     android:text="@string/transport_channels" />
+
+                <Button
+                    android:id="@+id/settingsButton"
+                    style="@style/Widget.MpvDroid.TransportButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/transport_settings_description"
+                    android:drawableTop="@drawable/ic_settings"
+                    android:nextFocusRight="@id/playPauseButton"
+                    android:nextFocusUp="@id/transportProgress"
+                    android:text="@string/transport_settings" />
             </LinearLayout>
         </LinearLayout>
 
@@ -412,6 +472,159 @@
                 </LinearLayout>
             </LinearLayout>
         </FrameLayout>
+    </FrameLayout>
+
+    <!-- Playback menu settings. Root level so it is also reachable from the
+         URL screen, before any stream is opened. -->
+    <FrameLayout
+        android:id="@+id/settingsOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/scrim"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginStart="@dimen/screen_horizontal_padding"
+            android:layout_marginTop="48dp"
+            android:layout_marginEnd="@dimen/screen_horizontal_padding"
+            android:layout_marginBottom="48dp"
+            android:background="@drawable/panel_background"
+            android:orientation="vertical"
+            android:padding="28dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_title"
+                android:textColor="@color/text"
+                android:textSize="28sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/settings_subtitle"
+                android:textColor="@color/text_dim"
+                android:textSize="16sp" />
+
+            <ScrollView
+                android:id="@+id/settingsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="18dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:scrollbars="vertical">
+
+                <LinearLayout
+                    android:id="@+id/settingsList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:orientation="vertical"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="2dp" />
+            </ScrollView>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/settings_hint"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Stream information / statistics. Values are read from mpv only while
+         this window is open. -->
+    <FrameLayout
+        android:id="@+id/diagnosticsOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/scrim"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginStart="@dimen/screen_horizontal_padding"
+            android:layout_marginTop="40dp"
+            android:layout_marginEnd="@dimen/screen_horizontal_padding"
+            android:layout_marginBottom="40dp"
+            android:background="@drawable/panel_background"
+            android:orientation="vertical"
+            android:padding="28dp">
+
+            <TextView
+                android:id="@+id/diagnosticsTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/diagnostics_stream_title"
+                android:textColor="@color/text"
+                android:textSize="28sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/diagnostics_subtitle"
+                android:textColor="@color/text_dim"
+                android:textSize="15sp" />
+
+            <ScrollView
+                android:id="@+id/diagnosticsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="14dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:scrollbars="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/diagnosticsEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:padding="12dp"
+                        android:text="@string/diagnostics_empty"
+                        android:textColor="@color/text_dim"
+                        android:textSize="18sp"
+                        android:visibility="gone" />
+
+                    <LinearLayout
+                        android:id="@+id/diagnosticsList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </LinearLayout>
+            </ScrollView>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/diagnostics_hint"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp" />
+        </LinearLayout>
     </FrameLayout>
 
 </FrameLayout>

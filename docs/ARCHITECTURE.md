@@ -1,11 +1,13 @@
 # Architecture
 
-> Status: current source design. The debug build, unit tests and lint pass with
-> per-ABI split APKs. A 32-bit-only Chromecast has been identified, and the
-> feature APK has been installed and launched to the foreground there, but no
-> remote, overlay, track or playback behavior has been exercised, so this is not
-> evidence that any runtime control works. See
-> [VERIFICATION.md](VERIFICATION.md).
+> Status: current source design. The latest incremental build (configurable
+> menu, native diagnostics, focusable seekbar) reported `BUILD SUCCESSFUL` with
+> 61 tests, 0 failed and clean lint; see [VERIFICATION.md](VERIFICATION.md).
+> Those features are implemented and compiled but have **not** been run on a
+> device. Earlier, a 42-test feature APK was installed and launched to the
+> foreground on a 32-bit-only Chromecast, with no remote, overlay, track or
+> playback behavior exercised. No build is evidence that any runtime control
+> works.
 
 ## Shape
 
@@ -154,15 +156,150 @@ a new load or process restart. Switching a stream or reloading closes any open
 player controls.
 
 Timeline seeking is conditional. If mpv reports the stream as unseekable or
-gives no known duration, the -10 s/+10 s controls are disabled. Unknown
-duration is not treated as proof that the stream is live, and the app does not
-assume every such stream is a live broadcast. The transport has no timed
-auto-hide; it is dismissed with Down or Back.
+gives no known duration, the -10 s/+10 s controls are disabled and seekbar key
+seeks are no-ops; the seekbar stays visible and focusable. Unknown duration is
+not treated as proof that the stream is live, and the app does not assume every
+such stream is a live broadcast. The transport has no timed auto-hide; it is
+dismissed with Down from a focused transport button or with Back. Down from the
+focused timeline is the exception: it moves focus to the play/pause row.
 
 Focus and Back are part of the same implementation: the track menu and transport
 keep focus visible and reachable, Back closes one layer at a time, and the
 existing list/URL Back path applies only after all overlays are closed. This
 behavior is implemented in source but has not been verified at runtime.
+
+### Configurable playback-menu visibility (implemented; not runtime verified)
+
+The app uses a user-selectable subset of playback-menu entries. This is included
+in the final 61-test build; it is implemented and compiled, but not runtime
+verified.
+
+- `core/ContextMenuFeatures.kt` defines `ContextMenuFeature` with the stable
+  persisted ids `audio`, `subtitles`, `video`, `channels`,
+  `stream_information` and `statistics`. Enum order is the menu display order.
+  Ids must never be renamed: a rename would make a previously hidden entry
+  visible again on upgrade. Unknown persisted ids are ignored, so a downgrade or
+  corrupt value cannot crash the menu.
+- `MenuSettingsStore` writes one boolean per feature to a dedicated
+  `mpv_droid_menu` preference file, using `commit()` so the toggle survives an
+  immediate process kill. A missing value means visible, which keeps older
+  installs and first runs sensible. The saved stream URL lives in a different
+  preference file and is never read or copied here.
+- Settings itself is not a `ContextMenuFeature`; it is always present and is
+  appended last in the menu. Hiding every selectable entry therefore still
+  leaves a Settings row, so the user can restore them. The entry points are the
+  URL screen (before any stream), a row in the playback menu, and a Settings
+  button on the transport. `SettingsReturn` records which of those opened the
+  panel so Back can restore the same layer.
+- Back order across the new layers is Settings, then Diagnostics, then the
+  existing context-menu category/root and transport handling, and only then the
+  player -> channel list (or URL) -> URL -> exit flow.
+
+### Native stream information and statistics (implemented; not runtime verified)
+
+`core/PlaybackDiagnostics.kt` is a pure JVM reader over an interface
+(`DiagnosticPropertySource`) that `MpvController` implements with the prebuilt
+`MPVLib` getters. `MpvController.readDiagnostics()` reads on demand only; it
+starts no observation and holds no subscription. The UI calls it while the
+Stream information or Statistics window is visible.
+
+Privacy and safety invariants are part of the implementation:
+
+- Only a fixed whitelist of scalar property names is requested: current video
+  and audio codec paths, `width`, `height`, `video-params/pixelformat`,
+  `container-fps`, `estimated-vf-fps`, `hwdec-current`,
+  `audio-params/samplerate`, `audio-params/channel-count`, `avsync`,
+  `total-avsync-change`, decoder/frame drop and mistimed-frame counters,
+  `demuxer-cache-duration`, `cache-speed`, and video/audio bitrates.
+- No source URL, path, filename, media title, arbitrary metadata, tag, log or
+  header is requested, so none can be displayed. Text is rejected outright,
+  not partially echoed, if it is longer than 40 characters or contains
+  characters outside a small codec/driver token set.
+- Numeric values must be finite and within fixed bounds; counters must be exact
+  non-negative integers. Invalid, missing or out-of-range values are omitted
+  rather than shown as zero or guessed.
+- The windows are scalar only. CPU/GPU utilisation, temperature and similar
+  system statistics are not exposed by the published libmpv AAR, so there are
+  no such rows instead of fabricated data. Missing properties are omitted, not
+  shown as zero.
+- Stream information is a one-shot snapshot. Statistics uses a periodic ticker,
+  skips property reads while playback is paused but stays armed to resume, and
+  its callback is removed when the window closes or the activity is destroyed.
+  `onStop` stops both the transport and diagnostics tickers and cancels a
+  pending long-press; `onResume` restarts only the tickers whose layer is
+  actually visible. Panels themselves are kept across a lifecycle stop. This
+  cancellation/restore logic is implemented; it still needs runtime
+  verification.
+- `PlaybackDiagnosticsTest` (13 tests) exercises the whitelist, omission of
+  missing/invalid values and rejection of unsafe text, and is part of the
+  61-test build.
+
+### Transport polish (implemented; not runtime verified)
+
+The second-pass transport replaces the read-only progress bar with a focusable
+`SeekBar` and adds a Settings button plus local vector icons for play/pause,
+-10 s, +10 s, Tracks, Channels and Settings. The visual direction is inspired by
+mpv-osc-modern, but no mpv-osc-modern Lua, font, image or other asset is
+imported; the icons are app vector drawables and add no dependency.
+
+- Seekbar: progress is a fraction of the known duration over a 0-1000 range.
+  The touch path converts the target back to seconds and calls
+  `seekRelative(delta)` on release. When the seekbar is focused, the activity
+  intercepts D-pad Left/Right and seeks a fixed 10 seconds rather than the
+  SeekBar's larger default key step. The -10 s/+10 s buttons are disabled when
+  mpv reports the stream unseekable or gives no positive known duration. The
+  seekbar itself stays visible and focusable but its seeks are no-ops in that
+  state, so the timeline is not hidden.
+- Focus: the seekbar is focusable, has its own focused-state background, and
+  points `nextFocusDown` at play/pause. Every transport button points
+  `nextFocusUp` at the seekbar. Down from the focused timeline therefore moves
+  to the play/pause button row, while Down from a focused transport button
+  hides the transport; Up returns to the timeline. This is the documented
+  exception to "Down hides the transport". Horizontal focus between the first
+  and last buttons wraps, so D-pad focus is not trapped at an edge. Short OK
+  still activates only the focused transport button.
+- Labels: each icon button also carries a text label and a content description
+  for the seek position/actions, so large-screen legibility and remote-only
+  operation do not depend on the icon alone. All of this is implemented but has
+  not been verified on a TV or with TalkBack.
+
+### Lifecycle, focus and error handling
+
+- `onStop` keeps the Settings, diagnostics, context-menu and transport panels in
+  place, but stops their timers, cancels any pending center-press timing, and
+  pauses playback so audio does not continue off-screen. `onResume` restores
+  focus to the topmost visible layer and restarts only the tickers that layer
+  needs.
+- Focus priority is explicit: player loading/error, then Settings, diagnostics,
+  context menu, transport, and finally the underlying URL/list/player screen.
+  Hidden views are never focused.
+- A terminal mpv event that arrives while the player is not the visible screen is
+  recorded as pending instead of being shown on the hidden player or stealing
+  focus. On the URL screen it appears as the URL error message; on other screens
+  a short Toast announces it; the full error/ended state is applied only when
+  the player screen becomes visible again.
+- If a Settings toggle cannot be written, the row reverts to its previous value
+  and a short Toast reports the failed save, rather than leaving the UI showing a
+  preference that was not stored.
+
+This logic is compiled into the final build but has not been verified at
+runtime.
+
+### Playlist grouping limitation
+
+Channel groups are not supported, and this is a deliberate result of checking
+the bundled mpv rather than an overlooked feature:
+
+- mpv 0.42's `demux_playlist.c` reads only the `EXTINF` title for each entry.
+  It discards `group-title`/`tvg-*` attributes and `#EXTGRP`, and mpv exposes no
+  group name through its `playlist*` properties.
+- The app therefore renders a flat channel list from mpv's playlist entries.
+  It does not add a group column, group navigation or group filtering.
+- No custom M3U/M3U8 parser was added to recover grouping. Adding one would
+  duplicate mpv's playlist semantics, which this project explicitly avoids.
+
+To display groups, a future change would need an external metadata source or a
+parser with its own tests; neither exists in this tree.
 
 ### No production playlist parser
 
