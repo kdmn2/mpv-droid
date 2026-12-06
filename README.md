@@ -5,17 +5,22 @@ A deliberately small Android TV wrapper around
 one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
-> **Status: implemented and built; latest build not installed; runtime
-> unverified.** The latest experimental second-stream build passed
+> **Status: implemented and built; experimental `v2` variant installed; stable
+> latest build not installed; runtime unverified.** The latest stable build
+> (experimental second stream) passed
 > `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --rerun-tasks`
 > with 150 unit tests passing (0 failed, 0 skipped, 18 suites) and lint 0
 > issues. Its `armeabi-v7a` artifact is 25,918,293 bytes with SHA-256
-> `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`. This
-> build has **not** been installed or launched. The previous 115-test four-fix
-> build remains the last installed artifact: it was installed with
-> `adb install -r` (data preserved) and launched to the foreground on the
-> 32-bit-only Chromecast (`sabrina`, Android 14/API 34, `armeabi-v7a`, serial
-> `192.168.64.47:45047`), and its installed base APK hash matched that build.
+> `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df` and has
+> **not** been installed or launched. The separate experimental `v2` build type
+> (same sources, package `dev.kdmn.mpvdroid.v2`) was built, installed fresh and
+> launched to the foreground; both packages now coexist on the device. No
+> feature, playback, two-stream or preference behavior was tested. The previous
+> 115-test four-fix stable build remains the last installed stable artifact: it
+> was installed with `adb install -r` (data preserved) and launched to the
+> foreground on the 32-bit-only Chromecast (`sabrina`, Android 14/API 34,
+> `armeabi-v7a`, serial `192.168.64.47:45047`), and its installed base APK hash
+> matched that build.
 > **No UI, control, playback or settings behavior was tested**, and no logs,
 > screenshots or preference files were read. The double-Down channel recall,
 > experimental second-stream inset, Back exit confirmation, overlay cleanup and
@@ -332,6 +337,39 @@ These are the current build-file values and the configuration that produced the
 recorded debug build. See [docs/BUILD.md](docs/BUILD.md) and
 [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
+## Experimental `v2` side-by-side build (installed; runtime unverified)
+
+The `v2` build type compiles the same sources as a separate, debuggable app that
+can be installed next to the stable one:
+
+- application id `dev.kdmn.mpvdroid.v2`, label `mpv-droid-v2`, version name
+  `0.1.0-v2`; the stable `dev.kdmn.mpvdroid` package, label and ABI splits are
+  unchanged. The version code is intentionally the same as stable because
+  Android compares it only within one package name.
+- A separate package means separate app-private data: `v2` starts with empty
+  preferences, does not copy the stable saved URL or any credentials, and needs
+  the URL entered again. It is a debug prototype, not a production release.
+- Its launcher banner is generated from the stable banner by
+  `scripts/make_v2_banner.sh`; the committed PNG is checked with
+  `bash scripts/make_v2_banner.sh --check` (requires `rsvg-convert`).
+- Build, test, install and launch (see
+  [docs/BUILD.md](docs/BUILD.md#experimental-v2-variant)):
+
+```bash
+./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 --no-daemon --rerun-tasks
+adb install -r app/build/outputs/apk/v2/app-armeabi-v7a-v2.apk
+adb shell am start -n dev.kdmn.mpvdroid.v2/dev.kdmn.mpvdroid.MainActivity
+```
+
+The recorded run passed 150 unit tests (0 failed, 0 skipped, 18 suites) and lint
+0 issues, and produced a 25,920,469-byte `armeabi-v7a` APK with SHA-256
+`1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`. It was
+installed fresh and launched to the foreground; both packages were then present
+and the stable package's first-install time was unchanged. No feature, playback,
+two-stream or preference behavior was tested, and no logs, screenshots or
+preference files were read. See
+[docs/VERIFICATION.md](docs/VERIFICATION.md#v2-side-by-side-variant-2026-12-06).
+
 ## Security and privacy summary
 
 - The source URL can contain access tokens. It is stored in private app shared
@@ -419,13 +457,16 @@ adb shell getprop ro.product.cpu.abilist
 
 The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `armeabi-v7a,armeabi`, so its installable artifact is
-`app-armeabi-v7a-debug.apk`. The previous 115-test artifact was installed with
-`adb install -r` (data preserved; `firstInstallTime` unchanged) and launched to
-the foreground there; the installed base APK hash matched that build, and no
-remote or player-control test was run. The current 150-test second-stream build
-has not been installed. The prior 110-test and earlier 61-test deployments are
-historical. Installing the wrong APK is not gracefully handled
-by Android: it can fail with `INSTALL_FAILED_NO_MATCHING_ABIS`.
+`app-armeabi-v7a-debug.apk`. The previous 115-test stable artifact was installed
+with `adb install -r` (data preserved; `firstInstallTime` unchanged) and launched
+to the foreground there; the installed base APK hash matched that build, and no
+remote or player-control test was run. The current 150-test second-stream stable
+build has not been installed; the separate `v2` variant was installed and
+launched alongside it (see
+[Experimental `v2` side-by-side build](#experimental-v2-side-by-side-build-installed-runtime-unverified)).
+The prior 110-test and earlier 61-test deployments are historical. Installing the
+wrong APK is not gracefully handled by Android: it can fail with
+`INSTALL_FAILED_NO_MATCHING_ABIS`.
 
 Convenience copies in the repository root use unambiguous names:
 `mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. They are

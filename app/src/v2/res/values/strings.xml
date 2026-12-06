@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    v2 build-type overrides. Only the user-visible identity strings differ from
+    the stable app; everything else is inherited from src/main/res.
+-->
+<resources>
+    <string name="app_name">mpv-droid-v2</string>
+    <string name="url_title">mpv-droid-v2</string>
+</resources>

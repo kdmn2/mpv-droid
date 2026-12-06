@@ -1,13 +1,17 @@
 # Testing and manual checklist
 
-> **Implemented and built; latest build not installed; runtime unverified.**
-> The latest experimental second-stream build passed `BUILD SUCCESSFUL` with
-> **150 unit tests, 0 failed, 0 skipped (18 suites) and lint 0 issues** on
+> **Implemented and built; experimental `v2` variant installed; stable latest
+> build not installed; runtime unverified.**
+> The latest stable build (experimental second stream) passed `BUILD SUCCESSFUL`
+> with **150 unit tests, 0 failed, 0 skipped (18 suites) and lint 0 issues** on
 > 2026-12-06; see [VERIFICATION.md](VERIFICATION.md). Its `armeabi-v7a` artifact
 > is 25,918,293 bytes with SHA-256
-> `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`. This build
-> has **not** been installed or launched. The previous 115-test four-fix build
-> remains the last installed artifact: it was installed with `adb install -r`
+> `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`. This
+> stable build has **not** been installed or launched. The separate experimental
+> `v2` build type was built, installed fresh and launched to the foreground; both
+> packages coexist, but no feature, playback, two-stream or preference behavior
+> was tested. The previous 115-test four-fix stable build remains the last
+> installed stable artifact: it was installed with `adb install -r`
 > (data preserved; `firstInstallTime` unchanged) and launched to the foreground
 > on the Chromecast, and its installed base APK hash matched that build. The
 > prior 110-test install/launch is historical. **No playback, menu, settings,
@@ -27,11 +31,12 @@ run on the host and do not verify focus, long-press timing, key timing, track
 switching, grouping, diagnostics, picture settings, Back routing, second-stream
 z-order/focus or device playback.
 
-The checks in T5 and T11-T25 cover menu/group settings, Settings entry points,
+The checks in T5 and T11-T26 cover menu/group settings, Settings entry points,
 Stream information/Statistics, the focusable seekbar, lifecycle/focus restore,
 channel grouping and browser overlays, compact stats, picture settings, component
-versions, Back exit confirmation, icon-button sizing, double-Down recall and the
-experimental second stream. They are **all unexecuted**. The recorded 61-test
+versions, Back exit confirmation, icon-button sizing, double-Down recall, the
+experimental second stream and `v2` side-by-side preference isolation. They are
+**all unexecuted**. The recorded 61-test
 build included 13 diagnostics tests and 6 settings tests; the prior 110-test and
 115-test builds and the current 150-test tree add further pure tests, including
 Back routing, double-Down/recall and second-stream geometry/target/profile tests,
@@ -57,12 +62,13 @@ Toolchain paths and SDK/JDK setup are in [BUILD.md](BUILD.md). The unit tests
 cover only pure JVM helpers; they do not load Android `libmpv` or prove playback.
 
 **No runtime instruction in this document was executed for this checkout.** A
-paired device is reachable and the previous 115-test APK was installed with
-`adb install -r` (data preserved) and launched to the foreground on it, but no
-remote or control check was run, the current 150-test build was not installed,
-no emulator package or system image was installed, and KVM is not usable by the
-current user. Treat all runtime results below as blank until a check is
-actually run.
+paired device is reachable; the previous 115-test stable APK was installed with
+`adb install -r` (data preserved) and launched to the foreground on it, and the
+separate experimental `v2` variant was installed fresh and launched alongside
+it. No remote or control check was run, the current 150-test stable build was
+not installed, no emulator package or system image was installed, and KVM is not
+usable by the current user. Treat all runtime results below as blank until a
+check is actually run.
 
 The user-facing behaviors that must be checked are:
 
@@ -91,9 +97,11 @@ The user-facing behaviors that must be checked are:
     that preserves group, menu and URL preferences.
 14. Component versions: app package, runtime mpv/FFmpeg values and the pinned
     bundled fallback.
+15. `v2` coexistence: both packages present, stable package unchanged, and the
+    v2 app starts with its own empty URL/preference state.
 
-Items 6-14 cover the overlay/menu/grouping/stats/picture/version checks
-(T14-T23); all are unexecuted.
+Items 6-15 cover the overlay/menu/grouping/stats/picture/version and v2 checks
+(T14-T23, T26); all are unexecuted.
 
 ## Fixture tooling
 
@@ -1134,15 +1142,63 @@ verification remains pending.
 
 Result: `__________`
 
+### T26 - `v2` side-by-side coexistence and preference isolation
+
+Precondition: the stable `dev.kdmn.mpvdroid` app is installed with a saved test
+URL (a fake token only), and the experimental `v2` APK is installed.
+
+1. Confirm both packages are present and distinct:
+   ```bash
+   adb shell pm list packages | grep 'dev.kdmn.mpvdroid'
+   ```
+   Expect both `package:dev.kdmn.mpvdroid` and
+   `package:dev.kdmn.mpvdroid.v2`.
+2. Launch the stable app and the v2 app separately:
+   ```bash
+   adb shell am start -n dev.kdmn.mpvdroid/.MainActivity
+   adb shell am start -n dev.kdmn.mpvdroid.v2/dev.kdmn.mpvdroid.MainActivity
+   ```
+   Confirm the launcher labels are `mpv-droid` and `mpv-droid-v2` respectively,
+   and that both show the same app UI.
+3. Confirm v2 starts with its own empty URL field: it must not inherit or copy
+   the stable app's saved URL or credentials. Enter a different fake-token URL
+   in v2, force-stop both apps, then relaunch each and confirm each package kept
+   only its own URL.
+4. Confirm the stable package's identity did not change when v2 was installed:
+   ```bash
+   adb shell dumpsys package dev.kdmn.mpvdroid | grep -E 'firstInstallTime|lastUpdateTime|versionName'
+   adb shell dumpsys package dev.kdmn.mpvdroid.v2 | grep -E 'firstInstallTime|lastUpdateTime|versionName'
+   ```
+   Expect stable version `0.1.0` with an unchanged `firstInstallTime` and v2
+   version `0.1.0-v2`. Do not clear app data or uninstall either package just to
+   test this.
+5. Optional, on a debuggable build only: inspect each package's own preferences
+   with `run-as` and confirm the files are separate. Do not copy real
+   credentials into either app and do not attach preference dumps containing a
+   real token.
+6. Confirm updating or reinstalling one package leaves the other package and its
+   data intact. This is an isolation check, not a playback or UI test.
+
+Expected: both packages install and coexist, each has its own label, version,
+preferences and saved URL, and the stable package is unchanged. The recorded
+install/launch confirmed the two packages coexist and the stable package's
+first-install time was unchanged; the preference-isolation steps above remain
+unexecuted. No feature, playback or two-stream behavior is covered by this
+check.
+
+Result: `__________`
+
 ## Tooling checks and reported build results
 
 Fixture checks were run by the documentation worker. App results are reported
 by the app worker and an independent builder rerun, not by this checklist.
 None of these are runtime/device tests.
 
-The latest assembled artifact is the experimental second-stream build (150
-tests). The 136-test rows further down are the previous double-Down build,
-retained as history. Neither build was installed.
+The latest assembled stable artifact is the experimental second-stream build
+(150 tests). The 136-test rows further down are the previous double-Down build,
+retained as history. Neither stable build was installed. The separate `v2`
+variant of the same sources was built, installed fresh and launched; it is not a
+feature or runtime test.
 
 | Check | Result |
 |---|---|
@@ -1150,17 +1206,20 @@ retained as history. Neither build was installed.
 | App unit tests (latest) | Passed: 150 tests, 0 failed, 0 skipped, 18 suites; pure JVM, not native/device tests |
 | App lint (latest) | Passed: 0 issues (0 errors, 0 warnings) |
 | App assemble (latest) | Passed: full assemble produced the single-ABI artifact below |
-| Latest `armeabi-v7a` APK | 25,918,293 bytes; SHA-256 `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`; `zipalign -c -P16 4` passed; V2 Android debug signer; not installed |
+| Latest stable `armeabi-v7a` APK | 25,918,293 bytes; SHA-256 `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`; `zipalign -c -P16 4` passed; V2 Android debug signer; not installed |
+| `v2` build, unit tests and lint | Passed: `./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 --no-daemon --rerun-tasks`, `BUILD SUCCESSFUL`; 150 tests, 0 failed, 0 skipped, 18 suites; lint 0 issues |
+| `v2` `armeabi-v7a` APK | 25,920,469 bytes; SHA-256 `1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`; package `dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`, label `mpv-droid-v2`; installed fresh and launched to foreground; no feature test |
+| `v2` banner script | `bash -n scripts/make_v2_banner.sh` passed; `bash scripts/make_v2_banner.sh --check` passed (matches committed PNG, no write); ShellCheck not run |
 | `python3 -m py_compile scripts/fixture_server.py scripts/test_fixture_server.py` | Passed |
 | `python3 scripts/test_fixture_server.py` | Passed: 11 tests (health, LF/CRLF playlists, empty/malformed/offline/404, media + HTTP Range, traversal rejection, stall delay, HEAD, index) |
 | `bash -n scripts/generate_test_media.sh` | Passed |
 | ShellCheck on the shell script | Not run: `shellcheck` is not installed |
 | ffmpeg media generation | Not run: `ffmpeg` is not installed in this environment |
-| Installed APK identity | The previous 115-test build's on-device base APK SHA-256 matched that build's `armeabi-v7a` artifact; the current 150-test build was not installed |
+| Installed APK identity | The previous 115-test stable build's on-device base APK SHA-256 matched that build's `armeabi-v7a` artifact; the current 150-test stable build was not installed. The `v2` artifact was installed fresh, and both `dev.kdmn.mpvdroid` and `dev.kdmn.mpvdroid.v2` were present; stable `firstInstallTime` was unchanged |
 | Earlier builds | Historical: 136-test double-Down, 115-test four-fix, 110-test grouped/picture/version/stats, 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
 | APK packaging | Latest `armeabi-v7a` artifact passed `zipalign -c -P16 4` and `apksigner verify` (V2 debug signer); prior split build also passed three per-ABI splits with 10 `.so` each |
 | Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only, serial `192.168.64.47:45047` |
-| Physical device / emulator | Partial: the previous 115-test `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; no playback/settings/seekbar/track/grouping/picture/version/exit/remote test and no logs or screenshots. The current 150-test build was not installed. Emulator not run: KVM inaccessible |
+| Physical device / emulator | Partial: the previous 115-test stable `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; the `v2` variant was then installed fresh and launched, and both packages coexisted. No playback/settings/seekbar/track/grouping/picture/version/exit/remote/two-stream test and no logs, screenshots or preference reads. The current 150-test stable build was not installed. Emulator not run: KVM inaccessible |
 
 ## Reporting failures
 

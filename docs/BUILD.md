@@ -143,6 +143,47 @@ test JVM code; they do not run the Android app. For host, emulator and
 adb-device test paths, including the fact that the JVM unit tests do not load
 Android `libmpv`, see [TESTING.md](TESTING.md#linux-test-paths-and-host-checks).
 
+### Experimental `v2` variant
+
+The `v2` build type compiles the same sources into a separate debuggable package
+so it can be installed beside the stable app. The stable debug tasks above are
+unchanged; the v2 task names are `:app:testV2UnitTest`, `:app:lintV2` and
+`:app:assembleV2`. Build and check it with:
+
+```bash
+./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 --no-daemon --rerun-tasks
+ls -l app/build/outputs/apk/v2/*.apk
+```
+
+It emits one APK per ABI under `app/build/outputs/apk/v2/`:
+`app-armeabi-v7a-v2.apk`, `app-arm64-v8a-v2.apk` and `app-x86_64-v2.apk`. There
+is no universal APK. The application id is `dev.kdmn.mpvdroid.v2`, the label is
+`mpv-droid-v2`, the version name is `0.1.0-v2`, and it is signed with the debug
+key. This is a debug prototype, not a production release. Because it is a
+different package, it has separate private preferences and does not inherit the
+stable app's saved URL or credentials.
+
+Install the split that matches the device's `abilist` and launch the fully
+qualified component (the class name stays `dev.kdmn.mpvdroid.MainActivity`):
+
+```bash
+adb install -r app/build/outputs/apk/v2/app-armeabi-v7a-v2.apk
+adb shell am start -n dev.kdmn.mpvdroid.v2/dev.kdmn.mpvdroid.MainActivity
+```
+
+Both packages can remain installed; uninstalling or updating one does not touch
+the other's data. The v2 launcher banner is generated from the stable banner by
+`scripts/make_v2_banner.sh`; it needs `rsvg-convert` and supports a read-only
+`--check` mode:
+
+```bash
+bash -n scripts/make_v2_banner.sh
+bash scripts/make_v2_banner.sh --check
+```
+
+The recorded v2 build/test/install result is in
+[VERIFICATION.md](VERIFICATION.md#v2-side-by-side-variant-2026-12-06).
+
 ### Check the packaged ABIs
 
 After a successful debug build, each split must contain exactly one `lib/`

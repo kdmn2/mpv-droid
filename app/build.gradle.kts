@@ -1,3 +1,5 @@
+import com.android.build.api.variant.HostTestBuilder
+
 plugins {
     id("com.android.application")
 }
@@ -15,6 +17,25 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    // "v2" is an experimental, side-by-side variant of the same sources. It
+    // installs as a separate package (dev.kdmn.mpvdroid.v2), has its own app
+    // label/banner and private preferences, and can be installed next to the
+    // stable dev.kdmn.mpvdroid app on one device. It is debuggable and not a
+    // production/release build; the stable package, label and ABI splits are
+    // unchanged. The versionCode is intentionally the same as stable because
+    // Android compares versionCode only within one package name.
+    buildTypes {
+        create("v2") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".v2"
+            versionNameSuffix = "-v2"
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("debug")
+            // Fall back to debug for any dependency/build-type-specific setup.
+            matchingFallbacks += listOf("debug")
+        }
     }
 
     // The prebuilt AAR ships all four ABIs. Do not use ndk.abiFilters here:
@@ -40,4 +61,14 @@ android {
 dependencies {
     implementation("dev.jdtech.mpv:libmpv:1.1.0")
     testImplementation("junit:junit:4.13.2")
+}
+
+// AGP 9 only creates host-test components for variants that opt in. The debug
+// variant keeps its implicit unit-test component; enable one for the extra "v2"
+// build type so `:app:testV2UnitTest` exists alongside `:app:lintV2` and
+// `:app:assembleV2`.
+androidComponents {
+    beforeVariants(selector().withBuildType("v2")) { variantBuilder ->
+        variantBuilder.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
+    }
 }
