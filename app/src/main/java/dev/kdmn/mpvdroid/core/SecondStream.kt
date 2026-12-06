@@ -53,9 +53,11 @@ object SecondStreamGeometry {
 /**
  * Pure target selection for the second stream.
  *
- * Phase 1 never swaps the two streams and never persists a secondary choice.
- * A target is therefore just a canonical playlist index that the caller turns
- * into the canonical URL before handing it to the secondary controller.
+ * The original Phase 1 inset never swapped the two streams and never persisted
+ * a secondary choice. Swapping is now an explicit, transaction-backed activity
+ * action, but it still does not persist a secondary choice. A target here is
+ * just a canonical playlist index that the caller turns into the canonical URL
+ * before handing it to the secondary controller.
  */
 object SecondStreamTargets {
     /** The other recently loaded channel, if the current playlist still has it. */

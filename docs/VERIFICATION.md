@@ -127,7 +127,54 @@ for this feature build, so the earlier packaging results are not claimed again
 here. The convenience APKs in the repository root are from the earlier split
 build, do not match these hashes, and were not overwritten.
 
-### Latest experimental second-stream build (latest, 2026-12-06)
+### Configurable double-Down stream swap build (latest, 2026-12-06)
+
+Adds the **Settings > Playback behavior** option "Double Down swaps main and
+second stream" (default on), `BehaviorSettingsStore`, and the pure
+`StreamSwapCoordinator`/`StreamIdentity` two-step transaction, plus app-owned
+load generations in `MpvController`. It reuses the existing second-stream inset
+as the swap target; no new player or saved source is added.
+
+Command (from the repository root, with the user-local toolchain sourced):
+
+```bash
+./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 \
+  :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+```
+
+Result: `BUILD SUCCESSFUL` in **51s**.
+
+- Unit tests: **173 passed, 0 failed, 0 skipped, 18 suites** for **each**
+  variant (stable and `v2`); pure JVM, not native, instrumented or device tests.
+  The tree adds 18 `StreamSwap` transaction tests and 5
+  `BehaviorSettingsStore` tests to the previous 150.
+- Lint: **0 issues** for both variants.
+- Stable artifact: `app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk`,
+  **26,001,241 bytes**, SHA-256
+  `c49c024d6af166eaeb69e122a6265a3a8773fd04b400ec327c9ce53482315094`,
+  debug build, package `dev.kdmn.mpvdroid`, version `0.1.0`. Not installed.
+- `v2` artifact: `app/build/outputs/apk/v2/app-armeabi-v7a-v2.apk`,
+  **26,003,417 bytes**, SHA-256
+  `fcb940d883abf435166da2c1a986f212fff29f3e9c89dca8408a2e15a5d88cb2`,
+  package `dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`, debug signer. Not
+  installed.
+- Swap behavior is source-level: with the option on and a fully loaded inset,
+  the main selects the inset's canonical index first, and only a matching main
+  `FILE_LOADED` hands the old main URL to the inset. A loading or failed inset
+  shows a brief "not ready to swap" message with no recall fallback; option off
+  keeps last-two recall even with an inset open; no inset keeps recall.
+  Identities are memory-only and reset on source change, close or manual channel
+  choice.
+
+**Neither latest artifact was installed or launched.** The earlier 150-test `v2`
+artifact was installed fresh and user-reported working on a newer Chromecast
+(`192.168.64.12`), but it predates this feature and does not verify this code.
+The runtime caveat remains: the JNI surface exposes no native
+command-correlation token, so the app-owned load generation drops only callbacks
+the app queued; it cannot prove native event identity. No swap, second-stream,
+focus, audio, z-order or playback behavior was observed.
+
+### Previous experimental second-stream build (previous, 2026-12-06)
 
 Adds the Phase 1 in-app second-stream inset: `SecondStreamCoordinator`,
 `PlayerProfile`/`PlayerRole`, `SecondStreamGeometry`/`SecondStreamTargets`, a
@@ -166,6 +213,8 @@ z-order, focus or memory behavior was tested, and no logs, screenshots or
 preference files were read.
 
 ### `v2` side-by-side variant (2026-12-06)
+
+This is the previous `v2` record, retained as history.
 
 Adds an experimental `v2` build type that compiles the same sources into a
 separate debuggable package so it can be installed beside the stable app. It
@@ -293,8 +342,8 @@ install/foreground-launch and artifact-identity result only, not a feature test.
 
 This record covers the completed implementation of the grouped channel browser,
 right-side overlays, compact stats, picture settings, component-version list and
-icon-only transport controls. It is superseded by the latest 115-test build
-above and is retained as history.
+icon-only transport controls. It is superseded by the later builds above and is
+retained as history.
 
 Command (from the repository root, with the user-local toolchain sourced):
 
@@ -343,7 +392,7 @@ This record covers the 61-test configurable playback-menu visibility, native
 Stream information/Statistics windows and focusable-seekbar transport, including
 the focus, lifecycle and error-handling fixes. It is separate from, and does not
 replace, the earlier 42-test feature build above, and it is superseded by the
-110-test build and then the current 115-test build above.
+later builds above.
 
 Command (from the repository root, with the user-local toolchain sourced):
 
@@ -377,7 +426,7 @@ app was launched to the foreground on the identified Chromecast (`sabrina`,
 Android 14/API 34, `armeabi-v7a`). No playback, settings, seekbar or track
 runtime action was tested, and no UI logs, screenshots or preference files were
 read. This is an install/foreground-launch result only, not a feature test, and
-it does not cover the 110-test or current 115-test builds.
+it does not cover the 110-test or later builds.
 
 #### Superseded interim build (historical)
 
@@ -423,13 +472,15 @@ not evidence that any runtime control works.
 | ffmpeg media generation | Not run: `ffmpeg` is not installed |
 | Earlier TV playback controls feature build | Passed: `BUILD SUCCESSFUL`, 42 tests, 0 failed, lint 0; historical |
 | Prior menu/diagnostics/seekbar build | Passed: `BUILD SUCCESSFUL`, 61 tests, 0 failed, lint no issues; `armeabi-v7a` 25,859,053 bytes; historical |
-| Latest stable experimental second-stream build | Passed: `BUILD SUCCESSFUL`, 150 tests, 0 failed, 0 skipped (18 suites), lint 0 issues; `armeabi-v7a` 25,918,293 bytes, SHA-256 `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`; `zipalign`/V2 debug signer passed; not installed; see above |
-| `v2` side-by-side variant build | Passed: `BUILD SUCCESSFUL` in 1m 2s; 150 tests, 0 failed, 0 skipped (18 suites), lint 0 issues; `armeabi-v7a` 25,920,469 bytes, SHA-256 `1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`; package `dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`; see above |
+| Latest stable configurable double-Down stream-swap build | Passed: `BUILD SUCCESSFUL` in 51s; 173 tests per variant, 0 failed, 0 skipped (18 suites), lint 0 issues for both variants; stable `armeabi-v7a` 26,001,241 bytes, SHA-256 `c49c024d6af166eaeb69e122a6265a3a8773fd04b400ec327c9ce53482315094`; not installed; see above |
+| Latest `v2` configurable double-Down stream-swap build | Passed: same combined `BUILD SUCCESSFUL` in 51s; 173 tests, 0 failed, 0 skipped (18 suites), lint 0 issues; `armeabi-v7a` 26,003,417 bytes, SHA-256 `fcb940d883abf435166da2c1a986f212fff29f3e9c89dca8408a2e15a5d88cb2`; package `dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`, debug signer; not installed; see above |
+| Previous stable experimental second-stream build (historical) | Passed: `BUILD SUCCESSFUL`, 150 tests, 0 failed, 0 skipped (18 suites), lint 0 issues; `armeabi-v7a` 25,918,293 bytes, SHA-256 `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`; `zipalign`/V2 debug signer passed; not installed |
+| Previous `v2` side-by-side variant build (historical) | Passed: `BUILD SUCCESSFUL` in 1m 2s; 150 tests, 0 failed, 0 skipped (18 suites), lint 0 issues; `armeabi-v7a` 25,920,469 bytes, SHA-256 `1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`; package `dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`; installed fresh and launched; historical |
 | `v2` banner script | `bash -n scripts/make_v2_banner.sh` passed; `--check` passed (committed PNG matches, no write); ShellCheck not run (not installed) |
 | Double-Down channel-recall build (historical) | Passed: `BUILD SUCCESSFUL`, 136 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,917,253 bytes; independent `--rerun-tasks` rerun matched; not installed; see above |
 | Four-fix build (previous) | Passed: `BUILD SUCCESSFUL`, 115 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,971,728 bytes; see above |
 | Four-fix independent unit/lint verification | Passed: forced fresh execution, 115 tests/0 failed/0 skipped, lint 0 issues |
-| Last installed stable build (four-fix) install/foreground launch | Passed: `adb install -r` of the 25,971,728-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (data preserved); installed base APK SHA-256 matched that build; foreground launch confirmed. No feature/control exercise. The current 150-test stable build was not installed. |
+| Last installed stable build (four-fix) install/foreground launch | Passed: `adb install -r` of the 25,971,728-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (data preserved); installed base APK SHA-256 matched that build; foreground launch confirmed. No feature/control exercise. The current 173-test stable and `v2` artifacts were not installed. |
 | `v2` install/foreground launch and coexistence | Passed: fresh `adb install` of the 25,920,469-byte `armeabi-v7a` v2 APK, then foreground launch (PID 9837). Both `dev.kdmn.mpvdroid` (version `0.1.0`, first install 2026-12-01 20:06:54, last update 22:32:39, unchanged) and `dev.kdmn.mpvdroid.v2` (version `0.1.0-v2`, first install/update 2026-12-06 14:23:10) were present. No feature, playback or preference test. |
 | Prior grouped/picture/version/stats build | Passed: `BUILD SUCCESSFUL`, 110 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,900,513 bytes; historical |
 | Prior 110-test independent `--rerun-tasks` verification | Passed: `BUILD SUCCESSFUL` 42s, 52 tasks executed, 110 tests/0 failed/0 skipped, lint 0; all 52 decompressed APK entries identical to the interim artifact; historical |
@@ -443,12 +494,13 @@ fixtures return 404. Media-dependent playback is **Blocked**, not Failed.
 
 ## Runtime status
 
-No Android player control has been exercised for any build. The latest 150-test
-stable second-stream build was **not** installed, and neither was the 136-test
-double-Down build. The previous 115-test four-fix stable build was installed and
-launched to the foreground, as were the prior 110-test and historical 61-test
-and 42-test APKs. The separate `v2` variant was installed fresh and launched,
-and both packages coexisted, but that is not a feature test. No remote key,
+No Android player control has been exercised for any build. The latest 173-test
+stable and `v2` builds were **not** installed, nor was the previous 150-test
+stable second-stream build or the 136-test double-Down build. The previous
+115-test four-fix stable build was installed and launched to the foreground, as
+were the prior 110-test and historical 61-test and 42-test APKs. The earlier
+150-test `v2` variant was installed fresh and launched, and both packages
+coexisted, but that is not a feature test. No remote key,
 overlay, track, grouping, picture, version, diagnostics, exit-confirmation,
 double-Down recall, second-stream, v2-coexistence UI or playback check was run,
 and no logs, screenshots or preference files were read. The following are

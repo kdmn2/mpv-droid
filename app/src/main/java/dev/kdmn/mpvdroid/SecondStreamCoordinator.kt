@@ -29,7 +29,19 @@ class SecondStreamCoordinator(
     private val container: FrameLayout,
     private val surfaceView: SurfaceView,
     private val statusView: TextView,
+    private val listener: Listener = object : Listener {},
 ) {
+    /**
+     * Optional activity callbacks. They only report the secondary player's own
+     * terminal state; they never carry a URL, path or mpv error detail.
+     */
+    interface Listener {
+        fun onSecondaryLoaded() = Unit
+        fun onSecondaryFailed() = Unit
+        fun onSecondaryEnded() = Unit
+        fun onSecondaryClosed() = Unit
+    }
+
     private val appContext = context.applicationContext
     private val resources = context.resources
 
@@ -37,25 +49,33 @@ class SecondStreamCoordinator(
     private var startFailed = false
     private var destroyed = false
     private var active = false
+    private var loaded = false
     private var playingBeforeLifecycle = false
 
-    private val listener = object : MpvController.Listener {
+    private val playerListener = object : MpvController.Listener {
         override fun onFileLoaded() {
-            if (destroyed) return
+            if (destroyed || !active) return
+            loaded = true
             statusView.visibility = View.GONE
+            listener.onSecondaryLoaded()
         }
 
         override fun onPlaylistChanged() = Unit
 
         override fun onPlaybackFailed(error: Int) {
-            if (destroyed) return
+            if (destroyed || !active) return
+            loaded = false
             // Generic text only: never a URL, path or mpv error detail.
             showStatus(R.string.second_stream_unavailable)
+            listener.onSecondaryFailed()
         }
 
         override fun onPlaybackEnded() {
-            if (destroyed) return
+            if (destroyed || !active) return
+            // An ended secondary is not a valid swap target until it reloads.
+            loaded = false
             showStatus(R.string.second_stream_ended)
+            listener.onSecondaryEnded()
         }
     }
 
@@ -97,6 +117,13 @@ class SecondStreamCoordinator(
     fun isActive(): Boolean = active
 
     /**
+     * True only after the secondary player actually emitted `FILE_LOADED` for
+     * the most recent [show]. Loading, failed and ended insets are false, so
+     * they can never be used as a swap target.
+     */
+    fun isLoaded(): Boolean = active && loaded
+
+    /**
      * Shows the inset and loads [url] into the secondary player.
      *
      * [url] is the canonical playlist entry URL. It is passed straight to mpv
@@ -105,12 +132,14 @@ class SecondStreamCoordinator(
     fun show(url: String) {
         if (destroyed) return
         active = true
+        loaded = false
         container.visibility = View.VISIBLE
         applyGeometry()
         showStatus(R.string.second_stream_loading)
 
         val player = ensureController() ?: run {
             showStatus(R.string.second_stream_unavailable)
+            listener.onSecondaryFailed()
             return
         }
         player.load(url)
@@ -120,6 +149,7 @@ class SecondStreamCoordinator(
     fun showUnavailable() {
         if (destroyed) return
         active = true
+        loaded = false
         container.visibility = View.VISIBLE
         applyGeometry()
         showStatus(R.string.second_stream_unavailable)
@@ -132,11 +162,13 @@ class SecondStreamCoordinator(
     fun close() {
         if (destroyed) return
         active = false
+        loaded = false
         playingBeforeLifecycle = false
         controller?.stop()
         controller?.detachSurface()
         statusView.visibility = View.GONE
         container.visibility = View.GONE
+        listener.onSecondaryClosed()
     }
 
     /** Pauses the secondary player for an explicit screen change (e.g. URL). */
@@ -189,7 +221,7 @@ class SecondStreamCoordinator(
             return existing
         }
 
-        val created = MpvController(appContext, listener, PlayerRole.SECONDARY)
+        val created = MpvController(appContext, playerListener, PlayerRole.SECONDARY)
         controller = created
         if (!created.start()) {
             // Keep the failed handle: release() will destroy it after main.

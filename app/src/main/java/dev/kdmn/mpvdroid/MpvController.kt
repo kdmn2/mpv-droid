@@ -54,6 +54,13 @@ class MpvController(
     private var mpv: MPVLib? = null
     private var started = false
     private var released = false
+    // App-owned request generation, not native metadata. It advances whenever
+    // a new load/selection actually starts (and on stop/release). FILE_LOADED
+    // and END_FILE events capture it on arrival, so a callback queued before a
+    // newer request is dropped instead of being mistaken for the current one.
+    // This is what prevents a stale inset load from confirming a later swap.
+    @Volatile
+    private var loadToken: Long = 0L
     // A secondary instance that failed before init is kept alive until the
     // activity releases it after the main player. Destroying it earlier is not
     // safe with the AAR's shared global context, and recreating it on every
@@ -175,6 +182,7 @@ class MpvController(
      */
     fun stop() {
         if (released) return
+        advanceLoadToken()
         mainHandler.removeCallbacks(idleCheck)
         mainHandler.removeCallbacks(loadWatchdog)
         pendingUrl = null
@@ -185,6 +193,7 @@ class MpvController(
     }
 
     fun load(url: String) {
+        advanceLoadToken()
         val library = mpv
         if (!started || released || library == null) {
             listener.onPlaybackFailed(MPVLib.MpvError.MPV_ERROR_UNINITIALIZED)
@@ -225,6 +234,10 @@ class MpvController(
         }
 
         resetAttempt()
+        // Only a selection that actually starts a new load invalidates queued
+        // FILE_LOADED/END_FILE callbacks. ALREADY_CURRENT and UNAVAILABLE above
+        // must not drop the current entry's still-pending success callback.
+        advanceLoadToken()
         pendingUrl = null
         library.setPropertyBoolean("pause", false)
         if (index == current) {
@@ -558,6 +571,7 @@ class MpvController(
 
     fun release() {
         if (released) return
+        advanceLoadToken()
         released = true
         pendingUrl = null
         mainHandler.removeCallbacksAndMessages(null)
@@ -579,8 +593,7 @@ class MpvController(
     }
 
     override fun event(eventId: Int) {
-        mainHandler.post {
-            if (released) return@post
+        postForCurrentLoad {
             when (eventId) {
                 MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> handleFileLoaded()
             }
@@ -588,8 +601,7 @@ class MpvController(
     }
 
     override fun eventEndFile(reason: Int, error: Int) {
-        mainHandler.post {
-            if (released) return@post
+        postForCurrentLoad {
             if (reason == MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR || error < 0) {
                 handleFailure(error)
             }
@@ -597,6 +609,10 @@ class MpvController(
     }
 
     override fun eventProperty(property: String, value: Long) {
+        // Property events describe current state, not a specific request. They
+        // are not generation-filtered: dropping a playlist-count/pos snapshot
+        // because a load/select happened in between could leave the UI showing
+        // a stale playlist. The listener re-reads the live values anyway.
         mainHandler.post {
             if (released) return@post
             if (property == "playlist-pos" || property == "playlist-count") {
@@ -606,6 +622,8 @@ class MpvController(
     }
 
     override fun eventProperty(property: String, value: Boolean) {
+        // Same as above: idle/eof handlers re-check the live property before
+        // acting, so a queued snapshot from an older load is harmless.
         mainHandler.post {
             if (released) return@post
             when (property) {
@@ -621,6 +639,24 @@ class MpvController(
                 }
             }
         }
+    }
+
+    /**
+     * Captures the current request generation on the native event thread and
+     * delivers the callback only if no newer load/selection/stop has started
+     * in the meantime. This drops events that were already queued for an older
+     * request, without inventing any native metadata.
+     */
+    private fun postForCurrentLoad(callback: () -> Unit) {
+        val token = loadToken
+        mainHandler.post {
+            if (released || token != loadToken) return@post
+            callback()
+        }
+    }
+
+    private fun advanceLoadToken() {
+        loadToken += 1
     }
 
     private fun startLoad(library: MPVLib, url: String) {

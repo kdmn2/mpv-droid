@@ -56,6 +56,8 @@ import dev.kdmn.mpvdroid.core.PlayerBackDestination
 import dev.kdmn.mpvdroid.core.PlaylistGroupMatcher
 import dev.kdmn.mpvdroid.core.PlaylistGroupMetadata
 import dev.kdmn.mpvdroid.core.SecondStreamTargets
+import dev.kdmn.mpvdroid.core.StreamIdentity
+import dev.kdmn.mpvdroid.core.StreamSwapCoordinator
 import dev.kdmn.mpvdroid.core.TimeFormat
 import dev.kdmn.mpvdroid.core.TrackChoice
 import dev.kdmn.mpvdroid.core.TrackInfo
@@ -70,6 +72,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private lateinit var savedUrls: SavedUrlStore
     private lateinit var menuSettings: MenuSettingsStore
+    private lateinit var behaviorSettings: BehaviorSettingsStore
     private lateinit var groupSettings: GroupSettingsStore
     private lateinit var pictureStore: PictureSettingsStore
     private var currentPicture: PictureSettings = PictureSettings.DEFAULT
@@ -192,6 +195,14 @@ class MainActivity : Activity(), MpvController.Listener {
     )
     private val channelRecall = ChannelRecall()
 
+    // Swapping the main and inset streams is a two-step transaction. The
+    // coordinator keeps the old main pending until the main FILE_LOADED and
+    // then the inset FILE_LOADED confirm both sides. Only identities that were
+    // actually loaded are stored here; nothing is persisted.
+    private val streamSwap = StreamSwapCoordinator()
+    private var pendingSecondary: StreamIdentity? = null
+    private var loadedSecondary: StreamIdentity? = null
+
     private val centerLongPress = Runnable {
         if (!centerPressActive || centerLongTriggered) return@Runnable
         centerLongTriggered = true
@@ -256,6 +267,7 @@ class MainActivity : Activity(), MpvController.Listener {
         bindViews()
         savedUrls = SavedUrlStore(this)
         menuSettings = MenuSettingsStore(this)
+        behaviorSettings = BehaviorSettingsStore(this)
         groupSettings = GroupSettingsStore(this)
         pictureStore = PictureSettingsStore(this)
         currentPicture = pictureStore.load()
@@ -351,6 +363,15 @@ class MainActivity : Activity(), MpvController.Listener {
             secondStreamContainer,
             secondarySurfaceView,
             secondStreamStatus,
+            object : SecondStreamCoordinator.Listener {
+                override fun onSecondaryLoaded() = handleSecondaryLoaded()
+
+                override fun onSecondaryFailed() = handleSecondaryFailed()
+
+                override fun onSecondaryEnded() = handleSecondaryEnded()
+
+                override fun onSecondaryClosed() = handleSecondaryClosed()
+            },
         )
 
         applyPictureSettings(currentPicture)
@@ -487,6 +508,9 @@ class MainActivity : Activity(), MpvController.Listener {
 
     override fun onDestroy() {
         destroyed = true
+        streamSwap.cancel()
+        pendingSecondary = null
+        loadedSecondary = null
         exitDialog?.dismiss()
         exitDialog = null
         uiHandler.removeCallbacksAndMessages(null)
@@ -685,7 +709,7 @@ class MainActivity : Activity(), MpvController.Listener {
                                 downDoubleTap.isTracking()
                             ) {
                                 if (downDoubleTap.finishPress(event.eventTime)) {
-                                    switchToRecalledChannel()
+                                    handleDoubleDownGesture()
                                 }
                                 return true
                             }
@@ -824,6 +848,9 @@ class MainActivity : Activity(), MpvController.Listener {
         // the inset before the main playlist is replaced.
         secondaryBrowserMode = false
         secondStream.close()
+        streamSwap.cancel()
+        pendingSecondary = null
+        loadedSecondary = null
         currentUrl = url
         channels = emptyList()
         playlistUrls = emptyList()
@@ -869,6 +896,9 @@ class MainActivity : Activity(), MpvController.Listener {
         val player = controller ?: return
         if (canonicalIndex !in channels.indices) return
 
+        // A manual main-channel choice contradicts any in-flight swap. Abort
+        // it before the main playlist position changes under the transaction.
+        streamSwap.cancel()
         when (player.selectChannel(canonicalIndex)) {
             MpvController.SelectionResult.UNAVAILABLE -> {
                 showScreen(Screen.LIST)
@@ -904,6 +934,182 @@ class MainActivity : Activity(), MpvController.Listener {
         channelRecall.recordLoaded(
             RecalledChannel(playlistId = playlistId, canonicalIndex = index),
         )
+    }
+
+    /**
+     * Bare-playback double Down.
+     *
+     * With the option off, this keeps the existing last-two main channel
+     * recall even while the inset is open. With the option on and the inset
+     * open, only a fully loaded, still-valid inset can start a swap. A
+     * loading, failed or stale inset consumes the gesture instead of
+     * unexpectedly changing the main channel. With no inset open, the normal
+     * main-channel recall still runs.
+     */
+    private fun handleDoubleDownGesture() {
+        if (streamSwap.isSwapping) return
+        if (!behaviorSettings.doubleDownSwapsStreams()) {
+            switchToRecalledChannel()
+            return
+        }
+        if (secondStream.isActive()) {
+            if (tryStartStreamSwap()) return
+            // The inset is visible but not a valid swap target yet. Do not
+            // fall through to recall: that would change the main channel
+            // while the user asked to swap the two streams.
+            Toast.makeText(
+                this,
+                R.string.settings_double_down_swap_not_ready,
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        switchToRecalledChannel()
+    }
+
+    /**
+     * Starts a swap only when both players have a complete, distinct identity
+     * that still maps to the current main playlist.
+     *
+     * The main selection is the first and only immediate action. The old inset
+     * stays visible until the main `FILE_LOADED` arrives; a failed main load
+     * therefore leaves the old inset untouched and surfaces the normal main
+     * error/retry UI. `currentUrl` and the playlist are never replaced.
+     */
+    private fun tryStartStreamSwap(): Boolean {
+        if (!behaviorSettings.doubleDownSwapsStreams()) return false
+        if (!secondStream.isLoaded()) return false
+        val secondary = loadedSecondary ?: return false
+        if (!isIdentityCurrent(secondary)) {
+            // The inset picture may still be visible, but its remembered entry
+            // no longer maps to this playlist. Fall back to ordinary recall.
+            loadedSecondary = null
+            return false
+        }
+        val main = currentMainIdentity() ?: return false
+        val target = streamSwap.begin(
+            enabled = true,
+            main = main,
+            secondary = secondary,
+            channelCount = channels.size,
+        ) ?: return false
+
+        val player = controller ?: run {
+            streamSwap.cancel()
+            return false
+        }
+        return when (player.selectChannel(target)) {
+            MpvController.SelectionResult.UNAVAILABLE,
+            MpvController.SelectionResult.ALREADY_CURRENT,
+            -> {
+                streamSwap.cancel()
+                false
+            }
+            MpvController.SelectionResult.STARTED -> {
+                // Keep the old inset visible until the main FILE_LOADED
+                // confirms the new channel. The main playlist is unchanged:
+                // selectChannel only moves playlist-pos. Track the requested
+                // canonical entry now so the confirmed load can be matched.
+                currentIndex = target
+                streamLoaded = false
+                lastFocusedCanonical = target
+                showPlayerLoading(R.string.loading_channel)
+                true
+            }
+        }
+    }
+
+    /** The main entry that mpv actually loaded, or null if it is not usable. */
+    private fun currentMainIdentity(): StreamIdentity? {
+        if (!streamLoaded) return null
+        val index = currentIndex
+        if (index !in channels.indices) return null
+        val url = playlistUrls.getOrNull(index).orEmpty()
+        if (url.isBlank()) return null
+        val playlistId = try {
+            controller?.readPlaylistEntryId(index)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        return StreamIdentity(canonicalIndex = index, playlistId = playlistId, url = url)
+    }
+
+    /** True while [identity] still points at the same canonical playlist entry. */
+    private fun isIdentityCurrent(identity: StreamIdentity): Boolean {
+        if (identity.canonicalIndex !in channels.indices) return false
+        if (identity.url.isBlank()) return false
+        if (playlistUrls.getOrNull(identity.canonicalIndex) != identity.url) return false
+        val playlistId = try {
+            controller?.readPlaylistEntryId(identity.canonicalIndex)
+        } catch (_: Throwable) {
+            null
+        }
+        return identity.playlistId != null && playlistId == identity.playlistId
+    }
+
+    /**
+     * Called from the main `onFileLoaded`. Confirms the main step and only then
+     * asks the inset to load the old main canonical URL. The coordinator never
+     * exposes the secondary URL before that confirmation.
+     */
+    private fun continuePendingSwap() {
+        if (!streamSwap.isSwapping) return
+        val loadedMain = currentMainIdentity() ?: run {
+            streamSwap.cancel()
+            return
+        }
+        val oldMain = streamSwap.onMainLoaded(loadedMain) ?: return
+        if (!isIdentityCurrent(oldMain)) {
+            // A stale old-main identity must not be loaded. Keep the new main
+            // playing and leave the old inset picture as it is.
+            streamSwap.cancel()
+            return
+        }
+        pendingSecondary = oldMain
+        secondStream.show(oldMain.url)
+    }
+
+    private fun handleSecondaryLoaded() {
+        if (destroyed) return
+        val loaded = pendingSecondary
+        pendingSecondary = null
+        if (loaded == null) {
+            // A stale event with no matching request can never complete a swap.
+            if (streamSwap.phase == StreamSwapCoordinator.Phase.AWAITING_SECONDARY) {
+                streamSwap.onSecondaryFailed()
+            }
+            return
+        }
+        loadedSecondary = loaded
+        if (streamSwap.phase == StreamSwapCoordinator.Phase.AWAITING_SECONDARY) {
+            // A mismatch aborts in the coordinator; the actually loaded
+            // identity stays available for a later, still-valid pair.
+            streamSwap.onSecondaryLoaded(loaded)
+        }
+    }
+
+    private fun handleSecondaryFailed() {
+        if (destroyed) return
+        pendingSecondary = null
+        loadedSecondary = null
+        // Aborts only an in-flight inset step; the new main keeps playing and
+        // the coordinator never starts an automatic retry.
+        streamSwap.onSecondaryFailed()
+    }
+
+    private fun handleSecondaryEnded() {
+        if (destroyed) return
+        pendingSecondary = null
+        loadedSecondary = null
+        // An ended inset is not a valid swap target until it successfully
+        // reloads, so abort any in-flight inset step.
+        streamSwap.onSecondaryFailed()
+    }
+
+    private fun handleSecondaryClosed() {
+        pendingSecondary = null
+        loadedSecondary = null
+        streamSwap.cancel()
     }
 
     /**
@@ -1250,6 +1456,11 @@ class MainActivity : Activity(), MpvController.Listener {
         secondaryBrowserMode = false
         showScreen(Screen.PLAYER)
         if (index == null) {
+            // A stale manual secondary choice still invalidates any in-flight
+            // swap; it must not be confirmed by the swap's later callback.
+            streamSwap.cancel()
+            pendingSecondary = null
+            loadedSecondary = null
             secondStream.showUnavailable()
             return
         }
@@ -1257,13 +1468,30 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun startSecondaryStream(canonicalIndex: Int) {
+        // Choosing a secondary source manually invalidates any pending swap
+        // transaction; the new inset load owns its own identity.
+        streamSwap.cancel()
         // Canonical playlist URLs are used exactly as mpv resolved them. They
         // are internal metadata only: never rendered, logged or persisted.
         val url = playlistUrls.getOrNull(canonicalIndex).orEmpty()
         if (url.isBlank()) {
+            pendingSecondary = null
+            loadedSecondary = null
             secondStream.showUnavailable()
             return
         }
+        val playlistId = try {
+            controller?.readPlaylistEntryId(canonicalIndex)
+        } catch (_: Throwable) {
+            null
+        }
+        // Record the identity only when the secondary FILE_LOADED arrives; a
+        // failed or ended load can therefore never become a swap target.
+        pendingSecondary = StreamIdentity(
+            canonicalIndex = canonicalIndex,
+            playlistId = playlistId,
+            url = url,
+        )
         secondStream.show(url)
     }
 
@@ -1804,6 +2032,14 @@ class MainActivity : Activity(), MpvController.Listener {
             resetPictureSettings()
         }
 
+        addSettingsSection(R.string.settings_section_behavior)
+        addSettingsCheckBox(
+            label = getString(R.string.settings_double_down_swap),
+            checked = behaviorSettings.doubleDownSwapsStreams(),
+            onSave = { checked -> behaviorSettings.setDoubleDownSwapsStreams(checked) },
+        )
+        addSettingsInfo(R.string.settings_double_down_swap_hint)
+
         addSettingsSection(R.string.settings_section_groups)
         addSettingsCheckBox(
             label = getString(R.string.settings_group_ungrouped),
@@ -2238,6 +2474,9 @@ class MainActivity : Activity(), MpvController.Listener {
         applyPictureSettings(currentPicture)
         clearPendingPlaybackState()
         hidePlayerOverlay()
+        // A swap's main step is confirmed only by this FILE_LOADED. The inset
+        // is loaded afterwards, never before.
+        continuePendingSwap()
     }
 
     override fun onPlaylistChanged() {
@@ -2270,6 +2509,10 @@ class MainActivity : Activity(), MpvController.Listener {
      */
     private fun handlePlayerFailure(messageRes: Int) {
         streamLoaded = false
+        // A failed main load cannot complete a swap. The old inset request, if
+        // one was already in flight, is left to report its own result; only
+        // the transaction is abandoned.
+        streamSwap.cancel()
         if (screen == Screen.PLAYER) {
             showPlayerFailure(messageRes)
             return
@@ -2285,6 +2528,8 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun handlePlayerEnded() {
+        // An ended main stream invalidates any pending swap as well.
+        streamSwap.cancel()
         if (screen == Screen.PLAYER) {
             showPlayerEnded()
             return

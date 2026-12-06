@@ -5,30 +5,28 @@ A deliberately small Android TV wrapper around
 one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
-> **Status: implemented and built; experimental `v2` variant installed; stable
-> latest build not installed; runtime unverified.** The latest stable build
-> (experimental second stream) passed
-> `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --rerun-tasks`
-> with 150 unit tests passing (0 failed, 0 skipped, 18 suites) and lint 0
-> issues. Its `armeabi-v7a` artifact is 25,918,293 bytes with SHA-256
-> `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df` and has
-> **not** been installed or launched. The separate experimental `v2` build type
-> (same sources, package `dev.kdmn.mpvdroid.v2`) was built, installed fresh and
-> launched to the foreground; both packages now coexist on the device. No
-> feature, playback, two-stream or preference behavior was tested. The previous
-> 115-test four-fix stable build remains the last installed stable artifact: it
-> was installed with `adb install -r` (data preserved) and launched to the
-> foreground on the 32-bit-only Chromecast (`sabrina`, Android 14/API 34,
-> `armeabi-v7a`, serial `192.168.64.47:45047`), and its installed base APK hash
-> matched that build.
+> **Status: implemented and built; latest `v2` artifact not installed; runtime
+> unverified.** The latest combined stable + `v2` run passed
+> `./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon`
+> with **173 unit tests** (0 failed, 0 skipped, 18 suites) for each variant and
+> lint 0 issues in 51s. The new `v2` `armeabi-v7a` artifact is 26,003,417 bytes
+> with SHA-256
+> `fcb940d883abf435166da2c1a986f212fff29f3e9c89dca8408a2e15a5d88cb2` and has
+> **not** been installed. The earlier 150-test `v2` build (25,920,469 bytes) was
+> installed fresh and launched; it predates the swap feature and does not verify
+> this code. The previous 115-test four-fix stable build remains the last
+> installed stable artifact: it was installed with `adb install -r` (data
+> preserved) and launched on the 32-bit-only Chromecast (`sabrina`, Android
+> 14/API 34, `armeabi-v7a`, serial `192.168.64.47:45047`), and its installed base
+> APK hash matched that build.
 > **No UI, control, playback or settings behavior was tested**, and no logs,
-> screenshots or preference files were read. The double-Down channel recall,
+> screenshots or preference files were read. The double-Down recall/swap,
 > experimental second-stream inset, Back exit confirmation, overlay cleanup and
-> 52 dp transport buttons have not been exercised at runtime. All playback, menu,
-> settings, seekbar, track, grouping, overlay, picture, version, second-stream
-> and remote behavior remains unverified. The prior builds are retained as
-> historical records in [docs/VERIFICATION.md](docs/VERIFICATION.md); the manual
-> checks in [docs/TESTING.md](docs/TESTING.md) are still unexecuted.
+> 52 dp transport buttons have not been exercised at runtime. All playback,
+> menu, settings, seekbar, track, grouping, overlay, picture, version,
+> second-stream and remote behavior remains unverified. Older builds are retained
+> as historical records in [docs/VERIFICATION.md](docs/VERIFICATION.md); the
+> manual checks in [docs/TESTING.md](docs/TESTING.md) are still unexecuted.
 
 ## Scope
 
@@ -43,7 +41,8 @@ and FFmpeg.
   mpv's `playlist`-related properties after mpv has loaded the URL.
 - An experimental, in-app **second stream** can show one additional playlist
   entry in a small top-left inset while the main channel keeps playing. It is a
-  Phase 1 prototype: no stream swap, no persistence, and not runtime verified.
+  Phase 1 prototype: configurable main/inset swap, no persistence, and not
+  runtime verified.
   See [Experimental second stream](#experimental-second-stream-built-runtime-unverified).
 - Playback remains mpv-canonical. The app still calls mpv `loadfile ... replace`
   with the same URL, and mpv/FFmpeg still own protocol support, relative URL
@@ -122,6 +121,11 @@ code, font, image or Lua file is imported.
   not start a pair. The pair is memory-only, resets when the source is
   reloaded, ignores hidden groups and browser reordering, and never persists
   playlist contents or URLs.
+- With the inset open, the same double Down instead swaps the main and inset
+  streams when **Settings > Playback behavior > Double Down swaps main and
+  second stream** is on (the default). Turn it off to keep the last-two channel
+  recall; see
+  [Experimental second stream](#experimental-second-stream-built-runtime-unverified).
 - Down must not be consumed inside the menu: vertical D-pad movement there
   navigates the list.
 - Back moves one layer at a time: a track category returns to the menu root,
@@ -194,7 +198,8 @@ and the actual Chromecast target has no system PiP feature to fall back on.
 - The inset is top-left, 16:9, nominally 30% of screen width, with height capped
   at 45% of screen height. It is non-focusable and sits above the main video
   surface but below the input layer and all controls, so remote focus, the
-  transport, menus and the main double-Down recall stay on the main stream.
+  transport and menus stay on the main stream. A bare-playback double Down can
+  swap the two streams (see below).
 - The inset has its own `MpvController` with `PlayerRole.SECONDARY`: `ao=null`,
   `aid=no`, `audio-set-media-role=no`, `hwdec=mediacodec` and
   `hwdec-software-fallback=no`. The main player's option set is unchanged. The
@@ -211,6 +216,18 @@ and the actual Chromecast target has no system PiP feature to fall back on.
 - Both players pause off-screen. On resume the secondary resumes only if it was
   playing before the stop. Secondary failures show a generic inset message and
   never change the main channel, index, recall history or UI callbacks.
+- **Double Down swap.** Settings > **Playback behavior** adds **Double Down
+  swaps main and second stream** (default on; one boolean in
+  `mpv_droid_behavior`, written with `commit()`). With it on and a fully loaded
+  inset, a bare-playback double Down swaps roles: the main player selects the
+  inset's canonical index first, and only after the main `FILE_LOADED` arrives
+  does the inset load the old main URL. The full playlist is retained, the main
+  keeps the only audio and the inset stays muted. An inset that is open but
+  loading, failed or otherwise not ready shows a brief "not ready to swap"
+  message and does **not** fall back to channel recall; with no inset open the
+  normal last-two recall runs. With the option off, last-two recall runs even
+  while the inset is open. Identities are memory-only and reset on source
+  change, close or a manual channel choice; no playlist or URL is persisted.
 - **Not promised:** two simultaneous 4K streams (provider limits, bandwidth and
   32-bit device memory all constrain this), transcoding or downscaling of the
   secondary source (choose a lower-resolution entry instead), and any measured
@@ -277,19 +294,20 @@ the current build. Its behavior is compiled but not runtime verified.
   hidden is kept pending and shown on the current screen instead of the hidden
   player. A Settings write that fails reverts the toggle and shows a Toast.
 
-The latest build ran **150 unit tests, 0 failed**, adding pure JVM coverage for
-the experimental second-stream geometry, targets and player-role profiles to the
-earlier double-Down timing/recall, Back routing, grouping
-parser/matcher/layout, browser rows, compact stats, component versions, picture
-settings, menu/diagnostics/seekbar and transport suites. The prior 136-test,
-115-test, 110-test and historical 61-test builds remain recorded separately in
-[docs/VERIFICATION.md](docs/VERIFICATION.md).
+The latest build ran **173 unit tests, 0 failed** (18 suites) for each variant,
+adding 18 pure `StreamSwap` transaction tests and 5 behavior-store tests to the
+earlier second-stream geometry/target/profile, double-Down timing/recall, Back
+routing, grouping parser/matcher/layout, browser rows, compact stats, component
+versions, picture settings, menu/diagnostics/seekbar and transport suites. These
+are host JVM tests; they do not prove native event identity or device behavior.
+The prior 150-test, 136-test, 115-test, 110-test and historical 61-test builds
+remain recorded separately in [docs/VERIFICATION.md](docs/VERIFICATION.md).
 Manual runtime checks for all of the above remain unexecuted; see
 [docs/TESTING.md](docs/TESTING.md).
 
 ## Picture settings and component versions (implemented and built; runtime unverified)
 
-Both areas are wired into the activity and are included in the latest 115-test
+Both areas are wired into the activity and are included in the current 173-test
 build. They have not been exercised on a device.
 
 - **Aspect.** `Auto` writes mpv `video-aspect-override=no`, preserving mpv's
@@ -337,7 +355,7 @@ These are the current build-file values and the configuration that produced the
 recorded debug build. See [docs/BUILD.md](docs/BUILD.md) and
 [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
-## Experimental `v2` side-by-side build (installed; runtime unverified)
+## Experimental `v2` side-by-side build (latest built; not installed)
 
 The `v2` build type compiles the same sources as a separate, debuggable app that
 can be installed next to the stable one:
@@ -356,26 +374,34 @@ can be installed next to the stable one:
   [docs/BUILD.md](docs/BUILD.md#experimental-v2-variant)):
 
 ```bash
-./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 --no-daemon --rerun-tasks
-adb install -r app/build/outputs/apk/v2/app-armeabi-v7a-v2.apk
+source env
+./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 \
+  :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+adb install -r app/build/outputs/apk/v2/app-armeabi-v7a-v2.apk  # not run for the latest artifact
 adb shell am start -n dev.kdmn.mpvdroid.v2/dev.kdmn.mpvdroid.MainActivity
 ```
 
-The recorded run passed 150 unit tests (0 failed, 0 skipped, 18 suites) and lint
-0 issues, and produced a 25,920,469-byte `armeabi-v7a` APK with SHA-256
-`1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`. It was
-installed fresh and launched to the foreground; both packages were then present
-and the stable package's first-install time was unchanged. No feature, playback,
-two-stream or preference behavior was tested, and no logs, screenshots or
-preference files were read. See
-[docs/VERIFICATION.md](docs/VERIFICATION.md#v2-side-by-side-variant-2026-12-06).
+The latest combined run passed **173 unit tests per variant** (0 failed, 0
+skipped, 18 suites), lint 0 issues for both variants, and `BUILD SUCCESSFUL` in
+**51s**. It produced `app/build/outputs/apk/v2/app-armeabi-v7a-v2.apk`,
+**26,003,417 bytes**, SHA-256
+`fcb940d883abf435166da2c1a986f212fff29f3e9c89dca8408a2e15a5d88cb2`, package
+`dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`, debug signer. **This artifact was not
+installed.** The earlier 150-test `v2` artifact (25,920,469 bytes, SHA-256
+`1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`) was
+installed fresh and launched; it predates the swap feature and does not verify
+this code. The repository-root `mpv-droid-v2-armeabi-v7a.apk` is the stale
+earlier copy: use the build output above and do not overwrite the root copy. See
+[docs/VERIFICATION.md](docs/VERIFICATION.md#configurable-double-down-stream-swap-build-latest-2026-12-06).
 
 ## Security and privacy summary
 
 - The source URL can contain access tokens. It is stored in private app shared
   preferences; the preferences are **not encrypted**. The group preference file
   stores only hidden group labels and the ungrouped-visibility flag, not
-  playlist contents or URLs. Picture settings store only three enum ids.
+  playlist contents or URLs. Picture settings store only three enum ids. The
+  behavior preference file `mpv_droid_behavior` stores one boolean (the
+  double-Down swap toggle); it stores no playlist, URL or stream identity.
 - The supplemental grouping GET is a second request to the same provider host.
   It may count against a provider's rate limit, concurrency or connection
   quota, and the provider can see the device IP plus the Java `HttpURLConnection`
@@ -460,10 +486,12 @@ The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `app-armeabi-v7a-debug.apk`. The previous 115-test stable artifact was installed
 with `adb install -r` (data preserved; `firstInstallTime` unchanged) and launched
 to the foreground there; the installed base APK hash matched that build, and no
-remote or player-control test was run. The current 150-test second-stream stable
-build has not been installed; the separate `v2` variant was installed and
-launched alongside it (see
-[Experimental `v2` side-by-side build](#experimental-v2-side-by-side-build-installed-runtime-unverified)).
+remote or player-control test was run. The current 173-test stable and `v2`
+artifacts have not been installed. The earlier 150-test `v2` build was installed
+and launched alongside stable, and was previously reported working on a newer
+Chromecast (`192.168.64.12:34471`), but it predates the swap feature and does not
+verify this code (see
+[Experimental `v2` side-by-side build](#experimental-v2-side-by-side-build-latest-built-not-installed)).
 The prior 110-test and earlier 61-test deployments are historical. Installing the
 wrong APK is not gracefully handled by Android: it can fail with
 `INSTALL_FAILED_NO_MATCHING_ABIS`.
@@ -471,10 +499,12 @@ wrong APK is not gracefully handled by Android: it can fail with
 Convenience copies in the repository root use unambiguous names:
 `mpv-droid-armeabi-v7a-debug.apk` and `mpv-droid-arm64-v8a-debug.apk`. They are
 from an earlier split build, not from the latest build, and were not
-overwritten. Use the files under `app/build/outputs/apk/debug/` only after
-matching their identity to the recorded latest build. The older
-`mpv-droid-debug.apk` in the root is the **historical universal** all-four-ABI
-build (110.6 MiB); it is obsolete and must not be shipped as a current artifact.
+overwritten. The root `mpv-droid-v2-armeabi-v7a.apk` is the stale earlier `v2`
+artifact; it was not overwritten either. Use the files under
+`app/build/outputs/apk/` only after matching their identity to the recorded
+latest build. The older `mpv-droid-debug.apk` in the root is the **historical
+universal** all-four-ABI build (110.6 MiB); it is obsolete and must not be
+shipped as a current artifact.
 
 Choose one path:
 
@@ -511,11 +541,13 @@ The JVM unit tests cover the pure helpers (`CaPem`, `ChannelLabels`,
 lists and time formatting, plus `ContextMenuFeatures` and
 `PlaybackDiagnostics`), and the latest build adds pure tests for the grouping
 parser/matcher/layout, browser rows, compact stats, component-version safety,
-picture settings/store and Back routing. They do **not** load the Android
-`libmpv` library, exercise the UI, or prove long-press, focus, grouping,
-diagnostics, picture or track behavior on a device. The latest build ran 115
-tests (0 failed); the prior 110-test and historical 61-test results are recorded
-separately. The fixture tests and server do not require ffmpeg.
+picture settings/store, Back routing, 18 `StreamSwap` transaction cases and 5
+behavior-store cases. They do **not** load the Android `libmpv` library,
+exercise the UI, or prove long-press, focus, grouping, diagnostics, picture,
+swap or track behavior on a device. The latest build ran 173 tests per variant
+(0 failed); the prior 150-test, 136-test, 115-test, 110-test and historical
+61-test results are recorded separately. The fixture tests and server do not
+require ffmpeg.
 
 The emulator path requires KVM and an actually listed Android TV x86_64 system
 image; do not assume an API 37 TV image exists. This environment has no emulator

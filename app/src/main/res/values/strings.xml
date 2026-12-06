@@ -101,6 +101,11 @@
     <string name="picture_scale_title">Scaling</string>
     <string name="picture_zoom_title">Zoom</string>
 
+    <string name="settings_section_behavior">Playback behavior</string>
+    <string name="settings_double_down_swap">Double Down swaps main and second stream</string>
+    <string name="settings_double_down_swap_hint">While the second stream is open, double Down swaps it with the main channel. Turn this off to keep the previous-channel recall.</string>
+    <string name="settings_double_down_swap_not_ready">Second stream is not ready to swap.</string>
+
     <string name="diagnostics_stream_title">Stream information</string>
     <string name="diagnostics_statistics_title">Statistics</string>
     <string name="diagnostics_subtitle">Values reported by mpv for the current stream</string>

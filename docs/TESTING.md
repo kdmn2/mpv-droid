@@ -1,22 +1,22 @@
 # Testing and manual checklist
 
-> **Implemented and built; experimental `v2` variant installed; stable latest
-> build not installed; runtime unverified.**
-> The latest stable build (experimental second stream) passed `BUILD SUCCESSFUL`
-> with **150 unit tests, 0 failed, 0 skipped (18 suites) and lint 0 issues** on
-> 2026-12-06; see [VERIFICATION.md](VERIFICATION.md). Its `armeabi-v7a` artifact
-> is 25,918,293 bytes with SHA-256
-> `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`. This
-> stable build has **not** been installed or launched. The separate experimental
-> `v2` build type was built, installed fresh and launched to the foreground; both
-> packages coexist, but no feature, playback, two-stream or preference behavior
-> was tested. The previous 115-test four-fix stable build remains the last
-> installed stable artifact: it was installed with `adb install -r`
-> (data preserved; `firstInstallTime` unchanged) and launched to the foreground
-> on the Chromecast, and its installed base APK hash matched that build. The
-> prior 110-test install/launch is historical. **No playback, menu, settings,
-> seekbar, track, grouping, overlay, picture, version, exit-confirmation,
-> double-Down recall, second-stream or remote check has been run**, and no logs,
+> **Implemented and built; latest stable + `v2` artifacts not installed;
+> runtime unverified.**
+> The latest combined run (stable + `v2`) passed `BUILD SUCCESSFUL` in **51s**
+> with **173 unit tests per variant** (0 failed, 0 skipped, 18 suites) and lint
+> 0 issues on 2026-12-06; see [VERIFICATION.md](VERIFICATION.md). The new `v2`
+> `armeabi-v7a` artifact is 26,003,417 bytes with SHA-256
+> `fcb940d883abf435166da2c1a986f212fff29f3e9c89dca8408a2e15a5d88cb2`, package
+> `dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`, debug signer. **This artifact was
+> not installed.** The earlier 150-test `v2` build (25,920,469 bytes, SHA-256
+> `1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`) was
+> installed fresh and launched, and was previously reported working on a newer
+> Chromecast; it predates the swap feature and does not verify this code. The
+> previous 115-test four-fix stable build remains the last installed stable
+> artifact: `adb install -r` (data preserved; `firstInstallTime` unchanged) and
+> foreground launch on the Chromecast. **No playback, menu, settings, seekbar,
+> track, grouping, overlay, picture, version, exit-confirmation, double-Down
+> recall/swap, second-stream or remote check has been run**, and no logs,
 > screenshots or preference files were read. Leave the manual result fields blank
 > until a check is actually executed. Do not record fixture-server results as
 > Android tests.
@@ -24,23 +24,24 @@
 The player overlay, configurable menu, native diagnostics, seekbar transport,
 grouped browser, compact stats, picture settings, version list and experimental
 second-stream inset are all compiled in the current build; mpv and its
-configuration remain unchanged. The double-Down channel recall, Back exit
-confirmation, overlay cleanup and 52 dp transport buttons are also compiled but
-unobserved. None of this has been observed on a device. The pure-helper JVM tests
-run on the host and do not verify focus, long-press timing, key timing, track
-switching, grouping, diagnostics, picture settings, Back routing, second-stream
-z-order/focus or device playback.
+configuration remain unchanged. The double-Down channel recall and stream swap,
+Back exit confirmation, overlay cleanup and 52 dp transport buttons are also
+compiled but unobserved. None of this has been observed on a device. The
+pure-helper JVM tests run on the host and do not verify focus, long-press timing,
+key timing, track switching, grouping, diagnostics, picture settings, Back
+routing, second-stream z-order/focus, swap event identity or device playback.
 
-The checks in T5 and T11-T26 cover menu/group settings, Settings entry points,
+The checks in T5 and T11-T27 cover menu/group settings, Settings entry points,
 Stream information/Statistics, the focusable seekbar, lifecycle/focus restore,
 channel grouping and browser overlays, compact stats, picture settings, component
 versions, Back exit confirmation, icon-button sizing, double-Down recall, the
 experimental second stream and `v2` side-by-side preference isolation. They are
 **all unexecuted**. The recorded 61-test
 build included 13 diagnostics tests and 6 settings tests; the prior 110-test and
-115-test builds and the current 150-test tree add further pure tests, including
-Back routing, double-Down/recall and second-stream geometry/target/profile tests,
-that have not been run, and no runtime claim is made for any of them.
+115-test builds and the current 173-test tree add further pure tests, including
+Back routing, double-Down/recall, 18 `StreamSwap` transaction tests, 5 behavior
+store tests and second-stream geometry/target/profile tests, that have not been
+run, and no runtime claim is made for any of them.
 
 ## Linux test paths and host checks
 
@@ -65,10 +66,10 @@ cover only pure JVM helpers; they do not load Android `libmpv` or prove playback
 paired device is reachable; the previous 115-test stable APK was installed with
 `adb install -r` (data preserved) and launched to the foreground on it, and the
 separate experimental `v2` variant was installed fresh and launched alongside
-it. No remote or control check was run, the current 150-test stable build was
-not installed, no emulator package or system image was installed, and KVM is not
-usable by the current user. Treat all runtime results below as blank until a
-check is actually run.
+it. No remote or control check was run, the current 173-test stable and `v2`
+builds were not installed, no emulator package or system image was installed,
+and KVM is not usable by the current user. Treat all runtime results below as
+blank until a check is actually run.
 
 The user-facing behaviors that must be checked are:
 
@@ -1137,7 +1138,7 @@ stream, its audio, focus, controls and double-Down recall are unaffected;
 choosing, cancelling, closing, source changes, Home/resume and exit keep the two
 players isolated; a secondary failure never leaks a URL or stops the main
 stream; no secondary choice is persisted. Unexecuted; the latest build passed
-150 pure JVM unit tests, lint and a full assemble, but runtime/device
+173 pure JVM unit tests per variant, lint and a full assemble, but runtime/device
 verification remains pending.
 
 Result: `__________`
@@ -1145,7 +1146,9 @@ Result: `__________`
 ### T26 - `v2` side-by-side coexistence and preference isolation
 
 Precondition: the stable `dev.kdmn.mpvdroid` app is installed with a saved test
-URL (a fake token only), and the experimental `v2` APK is installed.
+URL (a fake token only), and the experimental `v2` APK is installed (the
+recorded install/launch used the earlier 150-test artifact; the current 173-test
+`v2` artifact is not installed).
 
 1. Confirm both packages are present and distinct:
    ```bash
@@ -1188,38 +1191,76 @@ check.
 
 Result: `__________`
 
+### T27 - Configurable double-Down stream swap
+
+Precondition: a playlist with at least two working entries (A and B); use only
+fake/test URLs, never real credentials.
+
+1. Open **Settings > Playback behavior** and confirm **Double Down swaps main
+   and second stream** is on by default. Load A as main, open B in the inset, and
+   wait for both to play in bare playback. Double Down and confirm the main
+   starts B, the inset loads A, the full channel list/browser is unchanged, the
+   main remains the only audio and the inset is muted.
+2. Double Down repeatedly. Confirm A and B exchange roles only after each pair
+   is fully loaded, and the old main is not leaked into the main recall pair.
+3. Turn the option off. Double Down with the inset open and confirm the previous
+   last-two main-channel recall runs instead of a swap; no inset reload occurs.
+   Turn it back on.
+4. Close the inset and double Down in bare playback; confirm normal last-two
+   recall still runs.
+5. Open the inset and double Down while it is still loading. Confirm a brief
+   "not ready to swap" message appears, the main channel does not change and the
+   gesture does not fall back to recall. Repeat after forcing an inset failure;
+   confirm no swap and no fallback.
+6. After a completed or in-flight swap, change the source URL. Confirm the inset
+   closes and a later double Down cannot use a stale identity. Repeat by manually
+   choosing a main channel from the browser and by starting a manual secondary
+   channel; confirm the pending swap is abandoned and no late callback revives
+   it.
+7. Force-stop and relaunch. Confirm no swap identity was persisted; only the
+   behavior boolean survives, per package.
+
+Expected: option on with a fully loaded inset swaps roles main-first; option off
+keeps last-two recall even with an inset; no inset keeps recall; loading/failed
+inset shows not-ready with no recall fallback; source changes and manual choices
+cancel the transaction; only the boolean is persisted. Unexecuted; the pure
+`StreamSwap` tests do not prove native event identity or device behavior.
+
+Result: `__________`
+
 ## Tooling checks and reported build results
 
 Fixture checks were run by the documentation worker. App results are reported
 by the app worker and an independent builder rerun, not by this checklist.
 None of these are runtime/device tests.
 
-The latest assembled stable artifact is the experimental second-stream build
-(150 tests). The 136-test rows further down are the previous double-Down build,
-retained as history. Neither stable build was installed. The separate `v2`
-variant of the same sources was built, installed fresh and launched; it is not a
-feature or runtime test.
+The latest build is the configurable double-Down stream-swap build (173 tests
+per variant). The 150-test second-stream rows below are the previous build,
+retained as history. Neither the latest stable artifact nor its latest `v2`
+artifact was installed. The earlier 150-test `v2` build was installed fresh,
+launched and previously reported working on a newer Chromecast; it predates this
+feature and is not a runtime test of this code.
 
 | Check | Result |
 |---|---|
-| App build, unit tests and lint (latest second-stream build) | Passed: `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --rerun-tasks`, `BUILD SUCCESSFUL` |
-| App unit tests (latest) | Passed: 150 tests, 0 failed, 0 skipped, 18 suites; pure JVM, not native/device tests |
-| App lint (latest) | Passed: 0 issues (0 errors, 0 warnings) |
-| App assemble (latest) | Passed: full assemble produced the single-ABI artifact below |
-| Latest stable `armeabi-v7a` APK | 25,918,293 bytes; SHA-256 `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`; `zipalign -c -P16 4` passed; V2 Android debug signer; not installed |
-| `v2` build, unit tests and lint | Passed: `./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 --no-daemon --rerun-tasks`, `BUILD SUCCESSFUL`; 150 tests, 0 failed, 0 skipped, 18 suites; lint 0 issues |
-| `v2` `armeabi-v7a` APK | 25,920,469 bytes; SHA-256 `1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`; package `dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`, label `mpv-droid-v2`; installed fresh and launched to foreground; no feature test |
+| App build, unit tests and lint (latest configurable double-Down stream-swap build) | Passed: `./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon`, `BUILD SUCCESSFUL` in 51s |
+| App unit tests (latest, both variants) | Passed: 173 tests, 0 failed, 0 skipped, 18 suites per variant; pure JVM, not native/device tests |
+| App lint (latest, both variants) | Passed: 0 issues (0 errors, 0 warnings) |
+| App assemble (latest, both variants) | Passed: full stable and `v2` assemble produced the single-ABI artifacts below |
+| Latest stable `armeabi-v7a` APK | 26,001,241 bytes; SHA-256 `c49c024d6af166eaeb69e122a6265a3a8773fd04b400ec327c9ce53482315094`; debug build; not installed; packaging checks not rerun |
+| Latest `v2` `armeabi-v7a` APK | 26,003,417 bytes; SHA-256 `fcb940d883abf435166da2c1a986f212fff29f3e9c89dca8408a2e15a5d88cb2`; package `dev.kdmn.mpvdroid.v2`, version `0.1.0-v2`, debug signer; not installed |
+| Previous 150-test stable and `v2` builds (historical) | Stable `armeabi-v7a` 25,918,293 bytes, SHA-256 `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`; `v2` 25,920,469 bytes, SHA-256 `1b5212a871397967dc96c24b862b8e860d73e654d55a583f00f3686674871508`; 150 tests per variant, lint 0 issues; `v2` installed fresh and launched, no feature test |
 | `v2` banner script | `bash -n scripts/make_v2_banner.sh` passed; `bash scripts/make_v2_banner.sh --check` passed (matches committed PNG, no write); ShellCheck not run |
 | `python3 -m py_compile scripts/fixture_server.py scripts/test_fixture_server.py` | Passed |
 | `python3 scripts/test_fixture_server.py` | Passed: 11 tests (health, LF/CRLF playlists, empty/malformed/offline/404, media + HTTP Range, traversal rejection, stall delay, HEAD, index) |
 | `bash -n scripts/generate_test_media.sh` | Passed |
 | ShellCheck on the shell script | Not run: `shellcheck` is not installed |
 | ffmpeg media generation | Not run: `ffmpeg` is not installed in this environment |
-| Installed APK identity | The previous 115-test stable build's on-device base APK SHA-256 matched that build's `armeabi-v7a` artifact; the current 150-test stable build was not installed. The `v2` artifact was installed fresh, and both `dev.kdmn.mpvdroid` and `dev.kdmn.mpvdroid.v2` were present; stable `firstInstallTime` was unchanged |
+| Installed APK identity | The previous 115-test stable build's on-device base APK SHA-256 matched that build's `armeabi-v7a` artifact; the current 173-test stable and `v2` builds were not installed. The earlier 150-test `v2` artifact was installed fresh, and both `dev.kdmn.mpvdroid` and `dev.kdmn.mpvdroid.v2` were present; stable `firstInstallTime` was unchanged |
 | Earlier builds | Historical: 136-test double-Down, 115-test four-fix, 110-test grouped/picture/version/stats, 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
-| APK packaging | Latest `armeabi-v7a` artifact passed `zipalign -c -P16 4` and `apksigner verify` (V2 debug signer); prior split build also passed three per-ABI splits with 10 `.so` each |
+| APK packaging | Not rerun for the latest 173-test artifacts. The previous 150-test stable `armeabi-v7a` artifact passed `zipalign -c -P16 4` and `apksigner verify` (V2 debug signer); prior split build also passed three per-ABI splits with 10 `.so` each |
 | Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only, serial `192.168.64.47:45047` |
-| Physical device / emulator | Partial: the previous 115-test stable `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; the `v2` variant was then installed fresh and launched, and both packages coexisted. No playback/settings/seekbar/track/grouping/picture/version/exit/remote/two-stream test and no logs, screenshots or preference reads. The current 150-test stable build was not installed. Emulator not run: KVM inaccessible |
+| Physical device / emulator | Partial: the previous 115-test stable `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; the earlier 150-test `v2` variant was then installed fresh and launched, and both packages coexisted. No playback/settings/seekbar/track/grouping/picture/version/exit/remote/two-stream test and no logs, screenshots or preference reads. The current 173-test stable and `v2` artifacts were not installed. Emulator not run: KVM inaccessible |
 
 ## Reporting failures
 

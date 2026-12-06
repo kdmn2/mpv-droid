@@ -1,14 +1,16 @@
 # Architecture
 
-> Status: implemented, built, installed and launched; runtime unverified. The
-> latest four-fix debug build (Back exit confirmation, overlay cleanup, shared
-> translucent side panels and 52 dp transport buttons) reported
-> `BUILD SUCCESSFUL` with 115 tests, 0 failed and clean lint; see
-> [VERIFICATION.md](VERIFICATION.md). Its `armeabi-v7a` artifact is installed
-> with `adb install -r` (data preserved) and launched to the foreground on the
-> identified Chromecast, with the installed base APK hash matching the built
-> artifact. The prior 110-test install/foreground launch and the earlier 61-test
-> install are historical and do not cover it. None of the behavior described
+> Status: implemented and built; latest artifacts not installed; runtime
+> unverified. The latest configurable double-Down stream-swap build reported
+> `BUILD SUCCESSFUL` in 51s with 173 tests per variant, 0 failed, 0 skipped and
+> lint 0 issues; see [VERIFICATION.md](VERIFICATION.md). The latest stable and
+> `v2` `armeabi-v7a` artifacts were **not** installed. The previous 115-test
+> four-fix stable build remains the last installed stable artifact: it was
+> installed with `adb install -r` (data preserved) and launched to the foreground
+> on the identified Chromecast, with the installed base APK hash matching the
+> built artifact. The earlier 150-test `v2` artifact was installed fresh and
+> launched, and was user-reported working on a newer Chromecast, but it predates
+> the swap feature and does not verify this code. None of the behavior described
 > here is a runtime claim.
 
 ## Shape
@@ -198,7 +200,7 @@ behavior is implemented in source but has not been verified at runtime.
 ### Configurable playback-menu visibility (implemented; not runtime verified)
 
 The app uses a user-selectable subset of playback-menu entries. This is included
-in the current 115-test build; it is implemented and compiled, but not runtime
+in the current 173-test build; it is implemented and compiled, but not runtime
 verified.
 
 - `core/ContextMenuFeatures.kt` defines `ContextMenuFeature` with the stable
@@ -267,7 +269,7 @@ Privacy and safety invariants are part of the implementation:
   verification.
 - `PlaybackDiagnosticsTest` (13 tests) exercises the whitelist, omission of
   missing/invalid values and rejection of unsafe text, and is part of the
-  current 115-test build.
+  current 173-test build.
 
 ### Transport polish (implemented; not runtime verified)
 
@@ -305,7 +307,7 @@ imported; the icons are app vector drawables and add no dependency.
 ### Compact stats, picture settings and component versions (built; runtime unverified)
 
 These are app-side models and stores wired into the activity in the current
-115-test build. They have not been exercised on a device.
+173-test build. They have not been exercised on a device.
 
 - **Compact stats.** A two-line transport readout shows resolution, video
   bitrate, audio bitrate and mpv cache read rate from exactly `width`, `height`,
@@ -406,8 +408,9 @@ mpv.
 ### Experimental in-app second stream (built; runtime unverified)
 
 Phase 1 adds one optional second picture inside the same activity. It is an
-in-app inset only: there is no stream swap, no second saved source, no
-persistence, and no Android system PiP or background/floating window.
+in-app inset only: there is no second saved source, no persistence, and no
+Android system PiP or background/floating window. A configurable double Down can
+explicitly swap the two streams through a two-step transaction.
 
 - **Ownership and isolation.** `SecondStreamCoordinator` owns a separate
   `MpvController`, its own `MpvController.Listener`, surface callback, status
@@ -438,14 +441,33 @@ persistence, and no Android system PiP or background/floating window.
   controller, in memory; it is never rendered, logged or persisted, and
   source-specific options/headers are not separately forwarded.
 - **Lifecycle.** A new main source closes the inset before replacing the main
-  playlist. `pauseForLifecycle`/`resumeAfterLifecycle` remember whether the
-  inset was playing and restore only that state. `close()` stops playback,
-  detaches the surface and hides the container but keeps the native instance;
-  `release()` destroys it after the main controller because the AAR shares
-  process-global native state. A secondary start failure keeps its handle for
-  that later cleanup instead of creating a retry loop.
-- **Unverified limits.** The prototype has not been runtime tested for two
-  decoders, visual quality, codec support, z-order, focus or performance. Two
+  playlist and cancels any pending swap. `pauseForLifecycle`/`resumeAfterLifecycle`
+  remember whether the inset was playing and restore only that state. `close()`
+  stops playback, detaches the surface and hides the container but keeps the
+  native instance; `release()` destroys it after the main controller because the
+  AAR shares process-global native state. A secondary start failure keeps its
+  handle for that later cleanup instead of creating a retry loop.
+- **Swap transaction.** `StreamSwapCoordinator` is a pure two-step model.
+  `StreamIdentity` records the canonical index, main-playlist id and canonical
+  URL in memory only; it is never rendered, logged or persisted. `begin()`
+  accepts two distinct, current entries only when the option is enabled and the
+  inset is fully loaded, and returns the inset's canonical index. The activity
+  selects that index; only a matching main `FILE_LOADED` releases the old main
+  URL to the inset. A failed or stale main leaves the old inset untouched; a
+  failed or stale inset leaves the new main playing and is not retried.
+  `MpvController` adds an app-owned load generation that drops queued
+  `FILE_LOADED`/`END_FILE` callbacks from an older request. The native JNI
+  surface exposes **no command-correlation token**, so this filters only
+  callbacks the app itself queued; it cannot prove a native event belongs to a
+  specific request. Runtime event identity is untested.
+- **Option.** `BehaviorSettingsStore` persists one boolean in `mpv_droid_behavior`
+  with `commit()`, default true, separately from the menu and group stores. With
+  it off, last-two recall runs even while the inset is open; with no inset open,
+  recall runs either way. A loading or failed inset consumes the gesture with a
+  brief "not ready" message and no recall fallback.
+- **Unverified limits.** The prototype and its double-Down swap transaction
+  have not been runtime tested for two decoders, visual quality, codec support,
+  z-order, focus, event ordering or performance. Two
   concurrent 4K streams are not promised (provider limits, bandwidth, 32-bit
   memory), and the app performs no transcoding or downscaling; choose a
   lower-resolution source entry. The actual Chromecast has no system PiP.
@@ -522,8 +544,8 @@ remote/Chromecast after the app is built. See [TESTING.md](TESTING.md).
   Exit/Cancel instead. If the player has no loaded stream after a failure, Back
   opens the URL screen rather than the browser.
 - The experimental second stream is an in-app inset only. It does not provide
-  Android system PiP, a background or floating window, stream swapping,
-  transcoding, downscaling or persistence, and two simultaneous 4K streams are
+  Android system PiP, a background or floating window, transcoding, downscaling
+  or persistence, and two simultaneous 4K streams are
   not promised. Its two-decoder, codec, thermal, memory and visual behavior has
   not been runtime tested.
 
