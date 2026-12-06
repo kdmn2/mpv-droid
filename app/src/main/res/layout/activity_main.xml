@@ -158,6 +158,37 @@
             android:contentDescription="@string/player_content_description"
             android:keepScreenOn="true" />
 
+        <!-- Experimental in-app second stream. It is a non-focusable overlay
+             SurfaceView above the main video surface but below the input layer
+             and every control. Its size is set from SecondStreamGeometry. -->
+        <FrameLayout
+            android:id="@+id/secondStreamContainer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:background="@color/bg"
+            android:visibility="gone">
+
+            <SurfaceView
+                android:id="@+id/secondarySurfaceView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/second_stream_content_description"
+                android:focusable="false"
+                android:focusableInTouchMode="false" />
+
+            <TextView
+                android:id="@+id/secondStreamStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#99000000"
+                android:padding="4dp"
+                android:textColor="@color/text"
+                android:textSize="12sp"
+                android:visibility="gone" />
+        </FrameLayout>
+
         <!-- Full-size focus target so remote/Back/media keys reach the activity. -->
         <View
             android:id="@+id/playerInputLayer"

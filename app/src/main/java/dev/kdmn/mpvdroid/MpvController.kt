@@ -14,6 +14,8 @@ import dev.kdmn.mpvdroid.core.PlaybackDiagnostics
 import dev.kdmn.mpvdroid.core.PlaybackDiagnosticsReader
 import dev.kdmn.mpvdroid.core.PlaybackStatus
 import dev.kdmn.mpvdroid.core.PictureSettings
+import dev.kdmn.mpvdroid.core.PlayerProfile
+import dev.kdmn.mpvdroid.core.PlayerRole
 import dev.kdmn.mpvdroid.core.TrackInfo
 import dev.kdmn.mpvdroid.core.TrackKind
 import dev.kdmn.mpvdroid.core.TrackListReader
@@ -29,6 +31,7 @@ import dev.kdmn.mpvdroid.core.TrackPropertySource
 class MpvController(
     context: Context,
     private val listener: Listener,
+    private val role: PlayerRole = PlayerRole.MAIN,
 ) : MPVLib.EventObserver {
 
     interface Listener {
@@ -51,6 +54,11 @@ class MpvController(
     private var mpv: MPVLib? = null
     private var started = false
     private var released = false
+    // A secondary instance that failed before init is kept alive until the
+    // activity releases it after the main player. Destroying it earlier is not
+    // safe with the AAR's shared global context, and recreating it on every
+    // retry would leak native handles.
+    private var retainedAfterStartFailure = false
     private var surfaceAttached = false
     private var pendingUrl: String? = null
     private var loadedOnce = false
@@ -78,10 +86,14 @@ class MpvController(
     fun start(): Boolean {
         if (started) return true
         if (released) return false
+        // A secondary start failure keeps its native handle for later cleanup.
+        // Never create a second instance or retry the same failed one here.
+        if (retainedAfterStartFailure) return false
 
         return try {
             val library = MPVLib.create(appContext) ?: return false
             mpv = library
+            val profile = PlayerProfile.options(role)
 
             // nativeCreate() asks for verbose logs. Drop them immediately so
             // mpv can never echo a source URL (or its credentials) to logcat.
@@ -107,10 +119,14 @@ class MpvController(
             library.setOptionString("vo", "gpu")
             library.setOptionString("gpu-context", "android")
             library.setOptionString("opengl-es", "yes")
-            library.setOptionString("hwdec", "mediacodec,mediacodec-copy")
+            library.setOptionString("hwdec", profile.hwdec)
             library.setOptionString("hwdec-codecs", HW_CODECS)
-            library.setOptionString("ao", "audiotrack,opensles")
-            library.setOptionString("audio-set-media-role", "yes")
+            profile.hwdecSoftwareFallback?.let {
+                library.setOptionString("hwdec-software-fallback", it)
+            }
+            library.setOptionString("ao", profile.audioOutput)
+            profile.audioTrack?.let { library.setOptionString("aid", it) }
+            library.setOptionString("audio-set-media-role", profile.audioSetMediaRole)
 
             // The surface is only attached while the player screen is visible.
             library.setOptionString("force-window", "no")
@@ -133,11 +149,39 @@ class MpvController(
             started = true
             true
         } catch (_: Throwable) {
-            mpv?.let { library -> runCatching { library.destroy() } }
-            mpv = null
-            started = false
-            false
+            if (role == PlayerRole.SECONDARY) {
+                // Keep the handle for release() after the main player. The AAR
+                // shares process-global native state, so destroying a failed
+                // secondary while main is alive is not safe. Keeping it also
+                // avoids a create/destroy retry loop on later menu openings.
+                retainedAfterStartFailure = true
+                started = false
+                false
+            } else {
+                // Main player: original cleanup path, unchanged.
+                mpv?.let { library -> runCatching { library.destroy() } }
+                mpv = null
+                started = false
+                false
+            }
         }
+    }
+
+    /**
+     * Stops the current load but keeps the native instance for reuse.
+     *
+     * Used by the second stream on Close: hiding the inset must not destroy the
+     * lazily created player, and must not clear the playlist metadata.
+     */
+    fun stop() {
+        if (released) return
+        mainHandler.removeCallbacks(idleCheck)
+        mainHandler.removeCallbacks(loadWatchdog)
+        pendingUrl = null
+        loadedOnce = false
+        failureShown = false
+        endedNotified = false
+        if (started) stopPlayback()
     }
 
     fun load(url: String) {

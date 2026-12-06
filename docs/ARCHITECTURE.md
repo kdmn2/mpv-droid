@@ -16,10 +16,15 @@
 A single-screen Android TV app:
 
 - Kotlin, plain Android SDK. No Compose, no web view, no service stack.
-- One `Activity` owns the UI and libmpv lifecycle.
-- A `SurfaceView` provides the video surface to libmpv.
+- One `Activity` owns the UI and libmpv lifecycle. It normally drives one main
+  `MpvController`; the experimental second stream lazily adds one secondary
+  instance that is released after the main one.
+- A `SurfaceView` provides the video surface to libmpv. The experimental
+  second stream adds a small non-focusable inset `SurfaceView` above the main
+  video but below the input/control layer.
 - A right-side channel browser overlay presents grouped playlist/channel
-  entries once mpv reports them; the video keeps playing underneath.
+  entries once mpv reports them; the video keeps playing underneath. The same
+  browser is reused in a secondary-selection mode.
 - Shared preferences hold the single saved source URL. Separate private files
   hold menu visibility, group visibility, and three picture enum ids. There is
   no database and no second credential store.
@@ -398,6 +403,53 @@ synthetic playlists are not a production parser. mpv still performs playback
 playlist loading, so there is no second playback implementation to diverge from
 mpv.
 
+### Experimental in-app second stream (built; runtime unverified)
+
+Phase 1 adds one optional second picture inside the same activity. It is an
+in-app inset only: there is no stream swap, no second saved source, no
+persistence, and no Android system PiP or background/floating window.
+
+- **Ownership and isolation.** `SecondStreamCoordinator` owns a separate
+  `MpvController`, its own `MpvController.Listener`, surface callback, status
+  `TextView` and active/playing flags. Secondary errors and playlist changes
+  therefore cannot reach the main channel, `currentIndex`, recall history or
+  main UI callbacks. The secondary instance is created lazily on first use and
+  reused until activity destruction.
+- **Role profile.** `MpvController` takes a `PlayerRole` (default `MAIN`).
+  `PlayerProfile` maps roles to fixed option values; `MAIN` keeps the original
+  values byte-for-byte, while `SECONDARY` sets `ao=null`, `aid=no`,
+  `audio-set-media-role=no`, `hwdec=mediacodec` and
+  `hwdec-software-fallback=no`. Null fields are not written at all. The bundled
+  mpv 0.42 source confirms `hwdec-software-fallback=no` suppresses both the
+  initial and post-failure software fallback, so an unsupported secondary codec
+  fails rather than falling back to CPU. This is source-level, not device-tested.
+- **Placement.** `SecondStreamGeometry` is a pure 16:9 frame calculation: 30%
+  of width, height capped at 45% of screen height, top-left with a 12 dp
+  margin. The inset `SurfaceView` uses `setZOrderMediaOverlay(true)` (and must
+  not call `setZOrderOnTop`, which resets the layer to the main surface's
+  default), is non-focusable, and stays below the input layer so remote focus
+  and controls remain on the main stream.
+- **Targets and menu.** `SecondStreamTargets` validates the other recall entry
+  or a browser-selected canonical index against the current playlist.
+  `MainActivity` adds a `SECOND_STREAM` menu level: Show previous channel (only
+  when valid), Choose channel, Close. Choosing reuses the grouped browser with
+  a "Choose second stream" header; Back cancels that mode without changing the
+  main state. Only the canonical playlist URL is passed to the secondary
+  controller, in memory; it is never rendered, logged or persisted, and
+  source-specific options/headers are not separately forwarded.
+- **Lifecycle.** A new main source closes the inset before replacing the main
+  playlist. `pauseForLifecycle`/`resumeAfterLifecycle` remember whether the
+  inset was playing and restore only that state. `close()` stops playback,
+  detaches the surface and hides the container but keeps the native instance;
+  `release()` destroys it after the main controller because the AAR shares
+  process-global native state. A secondary start failure keeps its handle for
+  that later cleanup instead of creating a retry loop.
+- **Unverified limits.** The prototype has not been runtime tested for two
+  decoders, visual quality, codec support, z-order, focus or performance. Two
+  concurrent 4K streams are not promised (provider limits, bandwidth, 32-bit
+  memory), and the app performs no transcoding or downscaling; choose a
+  lower-resolution source entry. The actual Chromecast has no system PiP.
+
 ## ABI and packaging
 
 The build emits one APK per ABI from the AAR's native libraries:
@@ -469,6 +521,11 @@ remote/Chromecast after the app is built. See [TESTING.md](TESTING.md).
   playback menu. Player Back no longer opens it; a loaded player Back asks for
   Exit/Cancel instead. If the player has no loaded stream after a failure, Back
   opens the URL screen rather than the browser.
+- The experimental second stream is an in-app inset only. It does not provide
+  Android system PiP, a background or floating window, stream swapping,
+  transcoding, downscaling or persistence, and two simultaneous 4K streams are
+  not promised. Its two-decoder, codec, thermal, memory and visual behavior has
+  not been runtime tested.
 
 ## Failure modes
 

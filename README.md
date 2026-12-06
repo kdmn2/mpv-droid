@@ -6,24 +6,24 @@ one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
 > **Status: implemented and built; latest build not installed; runtime
-> unverified.** The latest double-Down channel-recall build passed
-> `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon`
-> with 136 unit tests passing, 0 failed, 0 skipped and lint 0 issues. Its
-> `armeabi-v7a` artifact is 25,917,253 bytes with SHA-256
-> `bedab55a58ac3ea4617c626498d2f198a3f5ed5e834cf2f8d09251459288ed60`. This
+> unverified.** The latest experimental second-stream build passed
+> `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --rerun-tasks`
+> with 150 unit tests passing (0 failed, 0 skipped, 18 suites) and lint 0
+> issues. Its `armeabi-v7a` artifact is 25,918,293 bytes with SHA-256
+> `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`. This
 > build has **not** been installed or launched. The previous 115-test four-fix
 > build remains the last installed artifact: it was installed with
 > `adb install -r` (data preserved) and launched to the foreground on the
 > 32-bit-only Chromecast (`sabrina`, Android 14/API 34, `armeabi-v7a`, serial
 > `192.168.64.47:45047`), and its installed base APK hash matched that build.
 > **No UI, control, playback or settings behavior was tested**, and no logs,
-> screenshots or preference files were read. The new double-Down channel recall,
-> Back exit confirmation, overlay cleanup and 52 dp transport buttons have not
-> been exercised at runtime. All playback, menu, settings, seekbar, track,
-> grouping, overlay, picture, version and remote behavior remains unverified.
-> The prior builds are retained as historical records in
-> [docs/VERIFICATION.md](docs/VERIFICATION.md); the manual checks in
-> [docs/TESTING.md](docs/TESTING.md) are still unexecuted.
+> screenshots or preference files were read. The double-Down channel recall,
+> experimental second-stream inset, Back exit confirmation, overlay cleanup and
+> 52 dp transport buttons have not been exercised at runtime. All playback, menu,
+> settings, seekbar, track, grouping, overlay, picture, version, second-stream
+> and remote behavior remains unverified. The prior builds are retained as
+> historical records in [docs/VERIFICATION.md](docs/VERIFICATION.md); the manual
+> checks in [docs/TESTING.md](docs/TESTING.md) are still unexecuted.
 
 ## Scope
 
@@ -36,6 +36,10 @@ and FFmpeg.
 - Direct HLS is handled by mpv/FFmpeg. A URL is not classified by its filename;
   one direct stream is opened per mpv load. Playlist/channel state is read from
   mpv's `playlist`-related properties after mpv has loaded the URL.
+- An experimental, in-app **second stream** can show one additional playlist
+  entry in a small top-left inset while the main channel keeps playing. It is a
+  Phase 1 prototype: no stream swap, no persistence, and not runtime verified.
+  See [Experimental second stream](#experimental-second-stream-built-runtime-unverified).
 - Playback remains mpv-canonical. The app still calls mpv `loadfile ... replace`
   with the same URL, and mpv/FFmpeg still own protocol support, relative URL
   resolution, HLS/demuxing and playlist loading. A separate, read-only HTTP GET
@@ -170,6 +174,44 @@ protocol support, relative URLs, HLS and playlist semantics.
   Settings lists every observed group plus the ungrouped toggle, and hiding a
   group only removes it from the browser.
 
+## Experimental second stream (built; runtime unverified)
+
+This is a Phase 1 in-app prototype compiled into the current build, not a
+runtime-verified feature. It shows a second in-app video inset; it is **not**
+Android system picture-in-picture, a background player, or a floating window,
+and the actual Chromecast target has no system PiP feature to fall back on.
+
+- The playback menu gains a **Second stream** entry (stable id `second_stream`,
+  so it can be hidden with the other menu items). Its submenu offers **Show
+  previous channel** only when the recall pair still has a valid other channel,
+  **Choose channel** to reuse the grouped browser in secondary-selection mode,
+  and **Close second stream**.
+- The inset is top-left, 16:9, nominally 30% of screen width, with height capped
+  at 45% of screen height. It is non-focusable and sits above the main video
+  surface but below the input layer and all controls, so remote focus, the
+  transport, menus and the main double-Down recall stay on the main stream.
+- The inset has its own `MpvController` with `PlayerRole.SECONDARY`: `ao=null`,
+  `aid=no`, `audio-set-media-role=no`, `hwdec=mediacodec` and
+  `hwdec-software-fallback=no`. The main player's option set is unchanged. The
+  bundled mpv 0.42 source confirms `hwdec-software-fallback=no` prevents both
+  the initial and post-failure software fallback, so an unsupported secondary
+  codec fails instead of silently using CPU decoding. This is a source-level
+  property; it has not been exercised on a device.
+- Only the canonical playlist entry URL is handed to the secondary player, in
+  memory. It is never rendered, logged or persisted, and source-specific
+  options/headers are not separately forwarded. A new main source closes the
+  inset; Close stops and hides the secondary picture but keeps its native
+  instance for reuse. On exit the main player is released before the secondary
+  one because the AAR shares process-global native state.
+- Both players pause off-screen. On resume the secondary resumes only if it was
+  playing before the stop. Secondary failures show a generic inset message and
+  never change the main channel, index, recall history or UI callbacks.
+- **Not promised:** two simultaneous 4K streams (provider limits, bandwidth and
+  32-bit device memory all constrain this), transcoding or downscaling of the
+  secondary source (choose a lower-resolution entry instead), and any measured
+  two-decoder, codec, thermal or memory behavior. There is no runtime evidence
+  yet for visual quality, z-order or focus on a device.
+
 ## Configurable menu, diagnostics and transport (built; runtime unverified)
 
 This section covers the configurable-menu/diagnostics/seekbar pass included in
@@ -230,10 +272,11 @@ the current build. Its behavior is compiled but not runtime verified.
   hidden is kept pending and shown on the current screen instead of the hidden
   player. A Settings write that fails reverts the toggle and shows a Toast.
 
-The latest build ran **136 unit tests, 0 failed**, adding pure JVM coverage for
-double-Down timing and recent-channel recall to the earlier Back routing,
-grouping parser/matcher/layout, browser rows, compact stats, component versions,
-picture settings, menu/diagnostics/seekbar and transport suites. The prior
+The latest build ran **150 unit tests, 0 failed**, adding pure JVM coverage for
+the experimental second-stream geometry, targets and player-role profiles to the
+earlier double-Down timing/recall, Back routing, grouping
+parser/matcher/layout, browser rows, compact stats, component versions, picture
+settings, menu/diagnostics/seekbar and transport suites. The prior 136-test,
 115-test, 110-test and historical 61-test builds remain recorded separately in
 [docs/VERIFICATION.md](docs/VERIFICATION.md).
 Manual runtime checks for all of the above remain unexecuted; see
@@ -264,7 +307,7 @@ build. They have not been exercised on a device.
   and again after each `FILELOADED` event, because mpv's picture properties are
   per loaded file.
 - **Component versions.** The URL screen has a bounded versions section. Its
-  static inventory mirrors [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)
+  static inventory mirrors [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
   for the bundled `libmpv` 1.1.0 AAR; it is not read from the device or network.
   Only the app's own `versionName` and the documented runtime `mpv-version` and
   `ffmpeg-version` properties may replace their rows. Other component versions
@@ -379,7 +422,7 @@ The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `app-armeabi-v7a-debug.apk`. The previous 115-test artifact was installed with
 `adb install -r` (data preserved; `firstInstallTime` unchanged) and launched to
 the foreground there; the installed base APK hash matched that build, and no
-remote or player-control test was run. The current 136-test double-Down build
+remote or player-control test was run. The current 150-test second-stream build
 has not been installed. The prior 110-test and earlier 61-test deployments are
 historical. Installing the wrong APK is not gracefully handled
 by Android: it can fail with `INSTALL_FAILED_NO_MATCHING_ABIS`.

@@ -15,6 +15,7 @@ class ContextMenuFeaturesTest {
                 "subtitles",
                 "video",
                 "channels",
+                "second_stream",
                 "stream_information",
                 "statistics",
             ),
@@ -43,6 +44,7 @@ class ContextMenuFeaturesTest {
             listOf(
                 ContextMenuFeature.SUBTITLES,
                 ContextMenuFeature.VIDEO,
+                ContextMenuFeature.SECOND_STREAM,
                 ContextMenuFeature.STREAM_INFORMATION,
             ),
             ContextMenuFeature.visible(hidden),
@@ -57,6 +59,10 @@ class ContextMenuFeaturesTest {
     @Test
     fun persistedIdsResolveOnlyKnownFeatures() {
         assertEquals(ContextMenuFeature.AUDIO, ContextMenuFeature.fromId("audio"))
+        assertEquals(
+            ContextMenuFeature.SECOND_STREAM,
+            ContextMenuFeature.fromId("second_stream"),
+        )
         assertEquals(
             ContextMenuFeature.STREAM_INFORMATION,
             ContextMenuFeature.fromId(" stream_information "),

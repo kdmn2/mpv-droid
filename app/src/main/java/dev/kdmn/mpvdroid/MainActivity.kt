@@ -55,6 +55,7 @@ import dev.kdmn.mpvdroid.core.PictureZoom
 import dev.kdmn.mpvdroid.core.PlayerBackDestination
 import dev.kdmn.mpvdroid.core.PlaylistGroupMatcher
 import dev.kdmn.mpvdroid.core.PlaylistGroupMetadata
+import dev.kdmn.mpvdroid.core.SecondStreamTargets
 import dev.kdmn.mpvdroid.core.TimeFormat
 import dev.kdmn.mpvdroid.core.TrackChoice
 import dev.kdmn.mpvdroid.core.TrackInfo
@@ -87,6 +88,9 @@ class MainActivity : Activity(), MpvController.Listener {
     private lateinit var channelList: ListView
     private lateinit var emptyMessage: TextView
     private lateinit var browserSettingsButton: Button
+    private lateinit var secondStreamContainer: FrameLayout
+    private lateinit var secondarySurfaceView: SurfaceView
+    private lateinit var secondStreamStatus: TextView
     private lateinit var playerInputLayer: View
     private lateinit var playerOverlay: FrameLayout
     private lateinit var playerProgress: ProgressBar
@@ -123,6 +127,10 @@ class MainActivity : Activity(), MpvController.Listener {
     private lateinit var contextAdapter: ArrayAdapter<MenuRow>
 
     private var controller: MpvController? = null
+    private lateinit var secondStream: SecondStreamCoordinator
+    // True only while the shared channel browser is choosing a second stream.
+    // The main channel, currentIndex and recall history are never touched.
+    private var secondaryBrowserMode = false
     private var playerAvailable = false
     private var screen = Screen.URL
     private var channels: List<String> = emptyList()
@@ -143,7 +151,7 @@ class MainActivity : Activity(), MpvController.Listener {
     private var groupGeneration = 0
     private var groupLoader: PlaylistGroupLoader? = null
 
-    private enum class MenuLevel { MAIN, CATEGORY }
+    private enum class MenuLevel { MAIN, CATEGORY, SECOND_STREAM }
 
     private enum class SettingsReturn { URL, TRANSPORT, MENU, BROWSER }
 
@@ -255,7 +263,7 @@ class MainActivity : Activity(), MpvController.Listener {
         channelAdapter = ChannelBrowserAdapter(this)
         channelList.adapter = channelAdapter
         channelList.setOnItemClickListener { _, _, position, _ ->
-            browserRows.canonicalAt(position)?.let(::selectChannel)
+            browserRows.canonicalAt(position)?.let(::onBrowserChannelChosen)
         }
         channelList.setOnItemSelectedListener(object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
@@ -338,6 +346,12 @@ class MainActivity : Activity(), MpvController.Listener {
             showUrlError(R.string.url_error_player)
             openButton.isEnabled = false
         }
+        secondStream = SecondStreamCoordinator(
+            this,
+            secondStreamContainer,
+            secondarySurfaceView,
+            secondStreamStatus,
+        )
 
         applyPictureSettings(currentPicture)
         populateVersions()
@@ -378,6 +392,9 @@ class MainActivity : Activity(), MpvController.Listener {
         channelList = findViewById(R.id.channelList)
         emptyMessage = findViewById(R.id.emptyMessage)
         browserSettingsButton = findViewById(R.id.browserSettingsButton)
+        secondStreamContainer = findViewById(R.id.secondStreamContainer)
+        secondarySurfaceView = findViewById(R.id.secondarySurfaceView)
+        secondStreamStatus = findViewById(R.id.secondStreamStatus)
         playerInputLayer = findViewById(R.id.playerInputLayer)
         playerOverlay = findViewById(R.id.playerOverlay)
         playerProgress = findViewById(R.id.playerProgress)
@@ -432,6 +449,8 @@ class MainActivity : Activity(), MpvController.Listener {
             // browser overlays that same surface, so browsing does not pause.
             if (playerSurfaceVisible()) controller?.play()
         }
+        // The inset resumes only if it was actually playing before the stop.
+        secondStream.resumeAfterLifecycle()
     }
 
     override fun onResume() {
@@ -453,6 +472,9 @@ class MainActivity : Activity(), MpvController.Listener {
             player.pause()
             pausedForLifecycle = true
         }
+        // Both players must be silent while the activity is off screen. The
+        // inset remembers its own playing state so only that state resumes.
+        secondStream.pauseForLifecycle()
         super.onStop()
     }
 
@@ -473,8 +495,11 @@ class MainActivity : Activity(), MpvController.Listener {
         groupLoader?.close()
         groupLoader = null
         findViewById<SurfaceView>(R.id.surfaceView).holder.removeCallback(surfaceCallback)
+        // Release order matters: the AAR shares process-global native state, so
+        // the main instance is always torn down before the secondary one.
         controller?.release()
         controller = null
+        secondStream.release()
         super.onDestroy()
     }
 
@@ -500,10 +525,11 @@ class MainActivity : Activity(), MpvController.Listener {
         }
         if (screen == Screen.PLAYER) {
             if (contextOverlay.visibility == View.VISIBLE) {
-                if (menuLevel == MenuLevel.CATEGORY) {
-                    showMenuMain()
-                } else {
-                    dismissTrackMenu()
+                when (menuLevel) {
+                    MenuLevel.CATEGORY,
+                    MenuLevel.SECOND_STREAM,
+                    -> showMenuMain()
+                    MenuLevel.MAIN -> dismissTrackMenu()
                 }
                 return
             }
@@ -522,10 +548,15 @@ class MainActivity : Activity(), MpvController.Listener {
                 PlayerBackDestination.URL_SCREEN -> showScreen(Screen.URL)
             }
             // Back from the browser returns to the stream it was overlaying;
-            // it never pauses, reopens the URL or quits the app.
-            Screen.LIST -> when (BackRouting.fromBrowser(streamLoaded)) {
-                BrowserBackDestination.PLAYER -> showScreen(Screen.PLAYER)
-                BrowserBackDestination.URL_SCREEN -> showScreen(Screen.URL)
+            // it never pauses, reopens the URL or quits the app. In secondary
+            // selection mode Back cancels the chooser and changes nothing.
+            Screen.LIST -> if (secondaryBrowserMode) {
+                cancelSecondaryBrowser()
+            } else {
+                when (BackRouting.fromBrowser(streamLoaded)) {
+                    BrowserBackDestination.PLAYER -> showScreen(Screen.PLAYER)
+                    BrowserBackDestination.URL_SCREEN -> showScreen(Screen.URL)
+                }
             }
             Screen.URL -> finish()
         }
@@ -567,6 +598,7 @@ class MainActivity : Activity(), MpvController.Listener {
         // Pause before finishing: onStop intentionally skips the lifecycle
         // pause for a finishing activity, and no audio may outlive the UI.
         controller?.pause()
+        secondStream.pause()
         finish()
     }
 
@@ -788,6 +820,10 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun startPlayback(url: String) {
+        // A new main source invalidates every secondary target. Close and hide
+        // the inset before the main playlist is replaced.
+        secondaryBrowserMode = false
+        secondStream.close()
         currentUrl = url
         channels = emptyList()
         playlistUrls = emptyList()
@@ -935,8 +971,13 @@ class MainActivity : Activity(), MpvController.Listener {
 
         // Leaving the player surface must not leave audio running behind the
         // URL screen. The browser (LIST) is an overlay on that surface, so it
-        // never pauses playback.
-        if (target == Screen.URL) controller?.pause()
+        // never pauses playback. The URL screen also pauses the second stream
+        // and cancels any pending secondary chooser.
+        if (target == Screen.URL) {
+            controller?.pause()
+            secondStream.pause()
+            secondaryBrowserMode = false
+        }
 
         urlScreen.visibility = if (target == Screen.URL) View.VISIBLE else View.GONE
         playerScreen.visibility = if (target == Screen.URL) View.GONE else View.VISIBLE
@@ -1138,11 +1179,7 @@ class MainActivity : Activity(), MpvController.Listener {
             },
         )
 
-        listHeader.text = if (browserRows.channelCount == 0) {
-            getString(R.string.channels_header)
-        } else {
-            getString(R.string.channels_header_count, browserRows.channelCount)
-        }
+        updateBrowserHeader()
 
         val hasChannels = browserRows.channelCount > 0
         channelList.visibility = if (hasChannels) View.VISIBLE else View.GONE
@@ -1156,15 +1193,78 @@ class MainActivity : Activity(), MpvController.Listener {
         channelAdapter.submit(browserRows)
     }
 
+    private fun updateBrowserHeader() {
+        listHeader.text = when {
+            secondaryBrowserMode -> getString(R.string.second_stream_browser_header)
+            browserRows.channelCount == 0 -> getString(R.string.channels_header)
+            else -> getString(R.string.channels_header_count, browserRows.channelCount)
+        }
+    }
+
     private fun openBrowser() {
         if (destroyed) return
         if (!streamLoaded) {
             showScreen(Screen.URL)
             return
         }
+        secondaryBrowserMode = false
         hidePlayerControls()
         refreshChannels()
         showScreen(Screen.LIST)
+    }
+
+    /**
+     * Reuses the grouped channel browser to choose the experimental second
+     * stream. Selecting a row loads that canonical entry URL into the secondary
+     * controller; the main channel, currentIndex and recall history stay put.
+     */
+    private fun openSecondaryBrowser() {
+        if (destroyed || screen != Screen.PLAYER) return
+        if (!streamLoaded || channels.isEmpty()) {
+            secondStream.showUnavailable()
+            return
+        }
+        hideContextMenu()
+        secondaryBrowserMode = true
+        hidePlayerControls()
+        refreshChannels()
+        showScreen(Screen.LIST)
+    }
+
+    private fun cancelSecondaryBrowser() {
+        if (destroyed) return
+        secondaryBrowserMode = false
+        showScreen(Screen.PLAYER)
+    }
+
+    private fun onBrowserChannelChosen(canonicalIndex: Int) {
+        if (secondaryBrowserMode) {
+            chooseSecondaryChannel(canonicalIndex)
+        } else {
+            selectChannel(canonicalIndex)
+        }
+    }
+
+    private fun chooseSecondaryChannel(canonicalIndex: Int) {
+        val index = SecondStreamTargets.chosen(canonicalIndex, channels.size)
+        secondaryBrowserMode = false
+        showScreen(Screen.PLAYER)
+        if (index == null) {
+            secondStream.showUnavailable()
+            return
+        }
+        startSecondaryStream(index)
+    }
+
+    private fun startSecondaryStream(canonicalIndex: Int) {
+        // Canonical playlist URLs are used exactly as mpv resolved them. They
+        // are internal metadata only: never rendered, logged or persisted.
+        val url = playlistUrls.getOrNull(canonicalIndex).orEmpty()
+        if (url.isBlank()) {
+            secondStream.showUnavailable()
+            return
+        }
+        secondStream.show(url)
     }
 
     // --- Group metadata -----------------------------------------------------
@@ -1452,6 +1552,55 @@ class MainActivity : Activity(), MpvController.Listener {
         populateMenu(categoryMenuRows(kind), selectedCategoryIndex(kind))
     }
 
+    private fun showMenuSecondStream() {
+        menuLevel = MenuLevel.SECOND_STREAM
+        contextTitle.setText(R.string.second_stream_title)
+        populateMenu(secondStreamMenuRows(), 0)
+    }
+
+    private fun secondStreamMenuRows(): List<MenuRow> {
+        val rows = ArrayList<MenuRow>(3)
+        previousSecondaryTarget()?.let { target ->
+            rows.add(
+                MenuRow(getString(R.string.second_stream_previous)) {
+                    startSecondaryFromPrevious(target)
+                },
+            )
+        }
+        rows.add(
+            MenuRow(getString(R.string.second_stream_choose)) {
+                openSecondaryBrowser()
+            },
+        )
+        rows.add(
+            MenuRow(getString(R.string.second_stream_close)) {
+                closeSecondStream()
+            },
+        )
+        return rows
+    }
+
+    private fun previousSecondaryTarget(): RecalledChannel? {
+        val target = SecondStreamTargets.previous(channelRecall, channels.size) ?: return null
+        val currentId = try {
+            controller?.readPlaylistEntryId(target.canonicalIndex)
+        } catch (_: Throwable) {
+            null
+        }
+        if (target.playlistId != null && currentId != target.playlistId) return null
+        return target
+    }
+
+    private fun startSecondaryFromPrevious(target: RecalledChannel) {
+        dismissTrackMenu()
+        startSecondaryStream(target.canonicalIndex)
+    }
+
+    private fun closeSecondStream() {
+        secondStream.close()
+        dismissTrackMenu()
+    }
+
     private fun mainMenuRows(): List<MenuRow> {
         val visible = menuSettings.visibleFeatures().toSet()
         val rows = ArrayList<MenuRow>(visible.size + 1)
@@ -1478,6 +1627,13 @@ class MainActivity : Activity(), MpvController.Listener {
                         channelValue,
                     ),
                 ) { openChannelsFromPlayer() },
+            )
+        }
+        if (ContextMenuFeature.SECOND_STREAM in visible) {
+            rows.add(
+                MenuRow(getString(R.string.menu_second_stream)) {
+                    showMenuSecondStream()
+                },
             )
         }
         if (ContextMenuFeature.STREAM_INFORMATION in visible) {
@@ -1857,6 +2013,7 @@ class MainActivity : Activity(), MpvController.Listener {
         ContextMenuFeature.SUBTITLES -> R.string.menu_subtitles
         ContextMenuFeature.VIDEO -> R.string.menu_video
         ContextMenuFeature.CHANNELS -> R.string.menu_channels
+        ContextMenuFeature.SECOND_STREAM -> R.string.menu_second_stream
         ContextMenuFeature.STREAM_INFORMATION -> R.string.menu_stream_information
         ContextMenuFeature.STATISTICS -> R.string.menu_statistics
     }

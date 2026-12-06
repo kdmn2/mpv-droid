@@ -1,6 +1,6 @@
 # Verification record
 
-Date: 2026-12-01
+Date: 2026-12-06 (latest build; earlier records retained)
 
 This page separates reported build results from actual runtime checks. It is a
 snapshot of what has been run, not a general guarantee.
@@ -127,7 +127,45 @@ for this feature build, so the earlier packaging results are not claimed again
 here. The convenience APKs in the repository root are from the earlier split
 build, do not match these hashes, and were not overwritten.
 
-### Latest double-Down channel-recall build (latest, 2026-12-06)
+### Latest experimental second-stream build (latest, 2026-12-06)
+
+Adds the Phase 1 in-app second-stream inset: `SecondStreamCoordinator`,
+`PlayerProfile`/`PlayerRole`, `SecondStreamGeometry`/`SecondStreamTargets`, a
+`SECOND_STREAM` menu level and browser mode, layout/strings, and JVM tests. The
+review pass also fixed the inset surface z-order: it now calls only
+`setZOrderMediaOverlay(true)`; the later `setZOrderOnTop(false)` call was
+removed because it reset the sublayer to the main surface's default.
+
+Command (from the repository root, with the user-local toolchain sourced):
+
+```bash
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --rerun-tasks
+```
+
+Result: `BUILD SUCCESSFUL`.
+
+- Unit tests: **150 passed, 0 failed, 0 skipped, 18 suites** (pure JVM; not
+  native, instrumented or device tests).
+- Lint: **0 issues** (0 errors, 0 warnings).
+- Artifact: `app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk`,
+  **25,918,293 bytes**, SHA-256
+  `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`.
+  It is a single-ABI `armeabi-v7a` debug APK with 10 `.so` files;
+  `zipalign -c -P16 4` passed and `apksigner verify --print-certs` reported the
+  V2 Android debug signer.
+
+The bundled mpv 0.42 source confirms that `hwdec-software-fallback=no`
+suppresses both the initial and post-failure software fallback, so an
+unsupported secondary codec fails rather than falling back to CPU decoding.
+This is a source-level property of the bundled library, not a device result.
+
+**This build was not installed or launched.** The base double-Down build
+(`25463dd`) was published but not installed, and the prototype including
+double-Down was not installed either. No UI, control, playback, second-stream,
+z-order, focus or memory behavior was tested, and no logs, screenshots or
+preference files were read.
+
+### Double-Down channel-recall build (historical, 2026-12-06)
 
 Adds double-Down recall of the two most recent successfully loaded canonical
 channels in bare playback, with pure timing and recall helpers plus JVM tests.
@@ -337,10 +375,11 @@ not evidence that any runtime control works.
 | ffmpeg media generation | Not run: `ffmpeg` is not installed |
 | Earlier TV playback controls feature build | Passed: `BUILD SUCCESSFUL`, 42 tests, 0 failed, lint 0; historical |
 | Prior menu/diagnostics/seekbar build | Passed: `BUILD SUCCESSFUL`, 61 tests, 0 failed, lint no issues; `armeabi-v7a` 25,859,053 bytes; historical |
-| Latest double-Down channel-recall build | Passed: `BUILD SUCCESSFUL`, 136 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,917,253 bytes; independent `--rerun-tasks` rerun matched; not installed; see above |
+| Latest experimental second-stream build | Passed: `BUILD SUCCESSFUL`, 150 tests, 0 failed, 0 skipped (18 suites), lint 0 issues; `armeabi-v7a` 25,918,293 bytes, SHA-256 `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`; `zipalign`/V2 debug signer passed; not installed; see above |
+| Double-Down channel-recall build (historical) | Passed: `BUILD SUCCESSFUL`, 136 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,917,253 bytes; independent `--rerun-tasks` rerun matched; not installed; see above |
 | Four-fix build (previous) | Passed: `BUILD SUCCESSFUL`, 115 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,971,728 bytes; see above |
 | Four-fix independent unit/lint verification | Passed: forced fresh execution, 115 tests/0 failed/0 skipped, lint 0 issues |
-| Last installed build (four-fix) install/foreground launch | Passed: `adb install -r` of the 25,971,728-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (data preserved); installed base APK SHA-256 matched that build; foreground launch confirmed. No feature/control exercise. The current 136-test build was not installed. |
+| Last installed build (four-fix) install/foreground launch | Passed: `adb install -r` of the 25,971,728-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (data preserved); installed base APK SHA-256 matched that build; foreground launch confirmed. No feature/control exercise. The current 150-test build was not installed. |
 | Prior grouped/picture/version/stats build | Passed: `BUILD SUCCESSFUL`, 110 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,900,513 bytes; historical |
 | Prior 110-test independent `--rerun-tasks` verification | Passed: `BUILD SUCCESSFUL` 42s, 52 tasks executed, 110 tests/0 failed/0 skipped, lint 0; all 52 decompressed APK entries identical to the interim artifact; historical |
 | Prior 110-test build install/foreground launch | Passed: `adb install -r` of the 25,900,513-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (20:06:54) and `lastUpdateTime` 21:59:36; foreground launch PID 24892; historical. No feature/control exercise. |
@@ -353,14 +392,22 @@ fixtures return 404. Media-dependent playback is **Blocked**, not Failed.
 
 ## Runtime status
 
-No Android player control has been exercised for any build. The latest 136-test
-build was **not** installed. The previous 115-test build was installed and
+No Android player control has been exercised for any build. The latest 150-test
+second-stream build was **not** installed, and neither was the 136-test
+double-Down build. The previous 115-test four-fix build was installed and
 launched to the foreground, as were the prior 110-test and historical 61-test
 and 42-test APKs. No remote key, overlay, track, grouping, picture, version,
-diagnostics, exit-confirmation, double-Down recall or playback check was run,
-and no logs, screenshots or preference files were read. The following are
-**unverified** for the latest build:
+diagnostics, exit-confirmation, double-Down recall, second-stream or playback
+check was run, and no logs, screenshots or preference files were read. The
+following are **unverified** for the latest build:
 
+- the experimental second-stream inset: menu/submenu, previous/choose/close,
+  browser selection mode, top-left 16:9 geometry, z-order and focus isolation,
+  silent secondary audio, secondary failure isolation, close/reuse, Home/resume,
+  release ordering and native-handle or memory behavior;
+- that an unsupported secondary codec fails instead of using CPU decoding on a
+  device, and that two simultaneous streams (let alone two 4K streams) work
+  within provider, bandwidth and 32-bit memory limits;
 - URL persistence across force-stop/process death, including a URL with a token;
 - native playlist/channel loading from M3U/HLS, including relative references;
 - TV remote focus, D-pad navigation, Back handling and retry;

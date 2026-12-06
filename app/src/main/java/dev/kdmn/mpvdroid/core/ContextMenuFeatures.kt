@@ -12,6 +12,7 @@ enum class ContextMenuFeature(val id: String) {
     SUBTITLES("subtitles"),
     VIDEO("video"),
     CHANNELS("channels"),
+    SECOND_STREAM("second_stream"),
     STREAM_INFORMATION("stream_information"),
     STATISTICS("statistics"),
     ;

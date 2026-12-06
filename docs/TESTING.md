@@ -1,39 +1,41 @@
 # Testing and manual checklist
 
 > **Implemented and built; latest build not installed; runtime unverified.**
-> The latest double-Down channel-recall build passed `BUILD SUCCESSFUL` with
-> **136 unit tests, 0 failed, 0 skipped and lint 0 issues** on 2026-12-06; see
-> [VERIFICATION.md](VERIFICATION.md). Its `armeabi-v7a` artifact is 25,917,253
-> bytes with SHA-256
-> `bedab55a58ac3ea4617c626498d2f198a3f5ed5e834cf2f8d09251459288ed60`. This build
+> The latest experimental second-stream build passed `BUILD SUCCESSFUL` with
+> **150 unit tests, 0 failed, 0 skipped (18 suites) and lint 0 issues** on
+> 2026-12-06; see [VERIFICATION.md](VERIFICATION.md). Its `armeabi-v7a` artifact
+> is 25,918,293 bytes with SHA-256
+> `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`. This build
 > has **not** been installed or launched. The previous 115-test four-fix build
 > remains the last installed artifact: it was installed with `adb install -r`
 > (data preserved; `firstInstallTime` unchanged) and launched to the foreground
 > on the Chromecast, and its installed base APK hash matched that build. The
 > prior 110-test install/launch is historical. **No playback, menu, settings,
 > seekbar, track, grouping, overlay, picture, version, exit-confirmation,
-> double-Down recall or remote check has been run**, and no logs, screenshots or
-> preference files were read. Leave the manual result fields blank until a check
-> is actually executed. Do not record fixture-server results as Android tests.
+> double-Down recall, second-stream or remote check has been run**, and no logs,
+> screenshots or preference files were read. Leave the manual result fields blank
+> until a check is actually executed. Do not record fixture-server results as
+> Android tests.
 
 The player overlay, configurable menu, native diagnostics, seekbar transport,
-grouped browser, compact stats, picture settings and version list are all
-compiled in the current build; mpv and its configuration remain unchanged. The
-new double-Down channel recall, Back exit confirmation, overlay cleanup and
-52 dp transport buttons are also compiled but unobserved. None of this has been
-observed on a device. The pure-helper JVM tests run on the host and do not verify
-focus, long-press timing, key timing, track switching, grouping, diagnostics,
-picture settings, Back routing or device playback.
+grouped browser, compact stats, picture settings, version list and experimental
+second-stream inset are all compiled in the current build; mpv and its
+configuration remain unchanged. The double-Down channel recall, Back exit
+confirmation, overlay cleanup and 52 dp transport buttons are also compiled but
+unobserved. None of this has been observed on a device. The pure-helper JVM tests
+run on the host and do not verify focus, long-press timing, key timing, track
+switching, grouping, diagnostics, picture settings, Back routing, second-stream
+z-order/focus or device playback.
 
-The checks in T5 and T11-T24 cover menu/group settings, Settings entry points,
+The checks in T5 and T11-T25 cover menu/group settings, Settings entry points,
 Stream information/Statistics, the focusable seekbar, lifecycle/focus restore,
 channel grouping and browser overlays, compact stats, picture settings, component
-versions, Back exit confirmation, icon-button sizing and double-Down recall.
-They are **all unexecuted**. The recorded 61-test build included 13 diagnostics
-tests and 6 settings tests; the prior 110-test and 115-test builds and the
-current 136-test tree add further pure tests, including Back routing and
-double-Down/recall tests, that have not been run, and no runtime claim is made
-for any of them.
+versions, Back exit confirmation, icon-button sizing, double-Down recall and the
+experimental second stream. They are **all unexecuted**. The recorded 61-test
+build included 13 diagnostics tests and 6 settings tests; the prior 110-test and
+115-test builds and the current 150-test tree add further pure tests, including
+Back routing, double-Down/recall and second-stream geometry/target/profile tests,
+that have not been run, and no runtime claim is made for any of them.
 
 ## Linux test paths and host checks
 
@@ -57,7 +59,7 @@ cover only pure JVM helpers; they do not load Android `libmpv` or prove playback
 **No runtime instruction in this document was executed for this checkout.** A
 paired device is reachable and the previous 115-test APK was installed with
 `adb install -r` (data preserved) and launched to the foreground on it, but no
-remote or control check was run, the current 136-test build was not installed,
+remote or control check was run, the current 150-test build was not installed,
 no emulator package or system image was installed, and KVM is not usable by the
 current user. Treat all runtime results below as blank until a check is
 actually run.
@@ -1075,28 +1077,90 @@ but not runtime tested.
 
 Result: `__________`
 
+### T25 - Experimental in-app second stream
+
+Precondition: a playlist with at least two working entries, ideally stream A at
+1080p and stream B at 720p (or two known working channels). Load channel A in
+the main player.
+
+1. Open the playback menu and select **Second stream**. Confirm the submenu
+   offers **Show previous channel** only when the recall pair has a valid other
+   entry, plus **Choose channel** and **Close second stream**.
+2. Choose channel. Confirm the grouped browser opens with the
+   `Choose second stream` header and main playback continues. Press Back; confirm
+   the chooser closes, the player returns and the main channel, index, recall
+   history and any open inset are unchanged.
+3. Choose channel B and confirm the inset appears top-left, 16:9, about 30% of
+   screen width with height capped at 45% of screen height. Confirm it takes no
+   focus ring and that D-pad focus and the transport remain on the main stream.
+   Open the transport, menu, browser, diagnostics and Settings over it; confirm
+   they stay usable and the inset never takes focus or covers them.
+4. Confirm the inset is silent and the main stream's audio continues as the only
+   audio. Press Down once and double Down in bare playback; confirm recall still
+   changes only the main channel.
+5. Use **Show previous channel** and confirm the other valid recent entry loads
+   in the inset while the main channel stays put. Confirm loading it did not add
+   the secondary entry to the main recall history: double Down still toggles the
+   main channel and its previous main channel only. Reselect the current main
+   channel from the browser and confirm the secondary chooser does not alter the
+   main recall pair.
+6. Close the second stream. Confirm the inset hides and B stops. Reopen it and
+   confirm the secondary player is reused rather than visibly recreated, and the
+   main stream keeps playing throughout.
+7. Change the main source URL. Confirm the inset closes and does not reappear;
+   close and relaunch the app and confirm no secondary selection was persisted.
+8. With both streams playing, press Home and resume. Confirm the main stream
+   resumes if it was playing and the inset resumes only if it was playing before
+   the stop. Repeat with the inset paused first and confirm it stays paused.
+9. Exit with the inset open. Confirm the main player pauses/stops first, the
+   secondary is released after it, and no crash, lingering audio or frozen
+   surface remains. Reopen and confirm a clean state.
+10. Force a secondary failure (unsupported codec or unreachable secondary entry)
+    and confirm only the inset shows `Second stream unavailable. Main stream
+    continues.` The main stream must keep playing and remain retryable. Confirm
+    no provider URL, token, path or mpv error text appears in the UI or logcat.
+11. Note time to first frame, approximate memory and native-handle behavior over
+    repeated open/close cycles, and any decoder fallback messages. Do not claim
+    two concurrent 4K streams, transcoding/downscaling, or system PiP/background
+    window support.
+
+Expected: the inset is a non-focusable top-left overlay with no audio; the main
+stream, its audio, focus, controls and double-Down recall are unaffected;
+choosing, cancelling, closing, source changes, Home/resume and exit keep the two
+players isolated; a secondary failure never leaks a URL or stops the main
+stream; no secondary choice is persisted. Unexecuted; the latest build passed
+150 pure JVM unit tests, lint and a full assemble, but runtime/device
+verification remains pending.
+
+Result: `__________`
+
 ## Tooling checks and reported build results
 
 Fixture checks were run by the documentation worker. App results are reported
 by the app worker and an independent builder rerun, not by this checklist.
 None of these are runtime/device tests.
 
+The latest assembled artifact is the experimental second-stream build (150
+tests). The 136-test rows further down are the previous double-Down build,
+retained as history. Neither build was installed.
+
 | Check | Result |
 |---|---|
+| App build, unit tests and lint (latest second-stream build) | Passed: `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --rerun-tasks`, `BUILD SUCCESSFUL` |
+| App unit tests (latest) | Passed: 150 tests, 0 failed, 0 skipped, 18 suites; pure JVM, not native/device tests |
+| App lint (latest) | Passed: 0 issues (0 errors, 0 warnings) |
+| App assemble (latest) | Passed: full assemble produced the single-ABI artifact below |
+| Latest `armeabi-v7a` APK | 25,918,293 bytes; SHA-256 `d33f682c6dd7bb2d4b1e0375e882a6dbde8fa5d5e79c5a97764681b86e89e6df`; `zipalign -c -P16 4` passed; V2 Android debug signer; not installed |
 | `python3 -m py_compile scripts/fixture_server.py scripts/test_fixture_server.py` | Passed |
 | `python3 scripts/test_fixture_server.py` | Passed: 11 tests (health, LF/CRLF playlists, empty/malformed/offline/404, media + HTTP Range, traversal rejection, stall delay, HEAD, index) |
 | `bash -n scripts/generate_test_media.sh` | Passed |
 | ShellCheck on the shell script | Not run: `shellcheck` is not installed |
 | ffmpeg media generation | Not run: `ffmpeg` is not installed in this environment |
-| App build (latest) | Passed: `BUILD SUCCESSFUL` 2026-12-06 with `--no-daemon`; see [VERIFICATION.md](VERIFICATION.md) |
-| App unit tests (latest) | Passed: 136 tests, 0 failed, 0 skipped |
-| App lint (latest) | Passed: 0 issues (0 errors, 0 warnings) |
-| Latest `armeabi-v7a` APK | 25,917,253 bytes; SHA-256 `bedab55a58ac3ea4617c626498d2f198a3f5ed5e834cf2f8d09251459288ed60` |
-| Installed APK identity | The previous 115-test build's on-device base APK SHA-256 matched that build's `armeabi-v7a` artifact; the current 136-test build was not installed |
-| Earlier builds | Historical: 115-test four-fix, 110-test grouped/picture/version/stats, 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
+| Installed APK identity | The previous 115-test build's on-device base APK SHA-256 matched that build's `armeabi-v7a` artifact; the current 150-test build was not installed |
+| Earlier builds | Historical: 136-test double-Down, 115-test four-fix, 110-test grouped/picture/version/stats, 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
 | APK packaging | Latest `armeabi-v7a` artifact passed `zipalign -c -P16 4` and `apksigner verify` (V2 debug signer); prior split build also passed three per-ABI splits with 10 `.so` each |
 | Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only, serial `192.168.64.47:45047` |
-| Physical device / emulator | Partial: the previous 115-test `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; no playback/settings/seekbar/track/grouping/picture/version/exit/remote test and no logs or screenshots. The current 136-test build was not installed. Emulator not run: KVM inaccessible |
+| Physical device / emulator | Partial: the previous 115-test `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; no playback/settings/seekbar/track/grouping/picture/version/exit/remote test and no logs or screenshots. The current 150-test build was not installed. Emulator not run: KVM inaccessible |
 
 ## Reporting failures
 
