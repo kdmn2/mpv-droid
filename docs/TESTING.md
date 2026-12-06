@@ -1,37 +1,39 @@
 # Testing and manual checklist
 
-> **Implemented, built, installed and launched; runtime unverified.** The latest
-> four-fix build passed `BUILD SUCCESSFUL` with **115 unit tests, 0 failed, 0
-> skipped and lint 0 issues** on 2026-12-01; see
-> [VERIFICATION.md](VERIFICATION.md). Its current `armeabi-v7a` artifact is
-> 25,971,728 bytes with SHA-256
-> `a2bd0b2d92b05d8d86d1cbd1d34374c8c5f67e37869e80d826d3f0e4c0c60dcc`. It was
-> installed with `adb install -r` (data preserved; `firstInstallTime` unchanged)
-> and launched to the foreground on the Chromecast, and the installed base APK
-> hash matched the built artifact. The prior 110-test install/launch is
-> historical. **No playback, menu, settings, seekbar, track, grouping, overlay,
-> picture, version, exit-confirmation or remote check has been run**, and no
-> logs, screenshots or preference files were read. Leave the manual result fields
-> blank until a check is actually executed. Do not record fixture-server results
-> as Android tests.
+> **Implemented and built; latest build not installed; runtime unverified.**
+> The latest double-Down channel-recall build passed `BUILD SUCCESSFUL` with
+> **136 unit tests, 0 failed, 0 skipped and lint 0 issues** on 2026-12-06; see
+> [VERIFICATION.md](VERIFICATION.md). Its `armeabi-v7a` artifact is 25,917,253
+> bytes with SHA-256
+> `bedab55a58ac3ea4617c626498d2f198a3f5ed5e834cf2f8d09251459288ed60`. This build
+> has **not** been installed or launched. The previous 115-test four-fix build
+> remains the last installed artifact: it was installed with `adb install -r`
+> (data preserved; `firstInstallTime` unchanged) and launched to the foreground
+> on the Chromecast, and its installed base APK hash matched that build. The
+> prior 110-test install/launch is historical. **No playback, menu, settings,
+> seekbar, track, grouping, overlay, picture, version, exit-confirmation,
+> double-Down recall or remote check has been run**, and no logs, screenshots or
+> preference files were read. Leave the manual result fields blank until a check
+> is actually executed. Do not record fixture-server results as Android tests.
 
 The player overlay, configurable menu, native diagnostics, seekbar transport,
 grouped browser, compact stats, picture settings and version list are all
 compiled in the current build; mpv and its configuration remain unchanged. The
-new Back exit confirmation, overlay cleanup and 52 dp transport buttons are also
-compiled but unobserved. None of this has been observed on a device. The
-pure-helper JVM tests run on the host and do not verify focus, long-press timing,
-track switching, grouping, diagnostics, picture settings, Back routing or device
-playback.
+new double-Down channel recall, Back exit confirmation, overlay cleanup and
+52 dp transport buttons are also compiled but unobserved. None of this has been
+observed on a device. The pure-helper JVM tests run on the host and do not verify
+focus, long-press timing, key timing, track switching, grouping, diagnostics,
+picture settings, Back routing or device playback.
 
-The checks in T5 and T11-T23 cover menu/group settings, Settings entry points,
+The checks in T5 and T11-T24 cover menu/group settings, Settings entry points,
 Stream information/Statistics, the focusable seekbar, lifecycle/focus restore,
 channel grouping and browser overlays, compact stats, picture settings, component
-versions, Back exit confirmation and icon-button sizing. They are **all
-unexecuted**. The recorded 61-test build included 13 diagnostics tests and 6
-settings tests; the prior 110-test build and the current 115-test tree add
-further pure tests, including 5 Back-routing tests, that have not been run, and
-no runtime claim is made for any of them.
+versions, Back exit confirmation, icon-button sizing and double-Down recall.
+They are **all unexecuted**. The recorded 61-test build included 13 diagnostics
+tests and 6 settings tests; the prior 110-test and 115-test builds and the
+current 136-test tree add further pure tests, including Back routing and
+double-Down/recall tests, that have not been run, and no runtime claim is made
+for any of them.
 
 ## Linux test paths and host checks
 
@@ -53,11 +55,12 @@ Toolchain paths and SDK/JDK setup are in [BUILD.md](BUILD.md). The unit tests
 cover only pure JVM helpers; they do not load Android `libmpv` or prove playback.
 
 **No runtime instruction in this document was executed for this checkout.** A
-paired device is reachable and the current 115-test APK was installed with
+paired device is reachable and the previous 115-test APK was installed with
 `adb install -r` (data preserved) and launched to the foreground on it, but no
-remote or control check was run, no emulator package or system image was
-installed, and KVM is not usable by the current user. Treat all runtime results
-below as blank until a check is actually run.
+remote or control check was run, the current 136-test build was not installed,
+no emulator package or system image was installed, and KVM is not usable by the
+current user. Treat all runtime results below as blank until a check is
+actually run.
 
 The user-facing behaviors that must be checked are:
 
@@ -1028,6 +1031,50 @@ distinguished, with a bundled fallback. Unexecuted; built but not runtime tested
 
 Result: `__________`
 
+### T24 - Double-Down channel recall
+
+Precondition: a playlist with at least three working channels and generated
+media, so two distinct channels can load successfully.
+
+1. Let channel A load, then select channel B and let it load. In bare playback
+   (no transport, menu, panel, browser, loading or error layer), press Down
+   twice as two complete taps inside the platform double-tap timeout. Confirm
+   channel A loads and the loading overlay appears.
+2. Repeat the double Down and confirm channel B loads. Confirm A/B keep
+   toggling on later double Downs.
+3. Press Down once in bare playback. Confirm nothing visible happens and no
+   channel change occurs; the second tap must be a separate complete tap.
+4. Show the transport with Up. Press Down once to hide it. Immediately press
+   Down once again. Confirm the hide did not count as the first tap and no
+   channel change occurs.
+5. Hold Down past the long-press threshold, then release; repeat. Confirm no
+   channel change and no recall. Press another remote key between the two Down
+   taps and confirm the pair is abandoned.
+6. Select a broken channel so it fails. Press Retry so the source reloads and a
+   good channel loads, then double Down. Confirm the app shows
+   `No previous channel` and never switches to the broken entry; a failed
+   attempt must never be remembered as the previous channel. (The source reload
+   itself resets the pair, as documented.)
+7. Reselect the already-loaded current channel from the browser, which does not
+   reload it, then double Down; confirm the previous channel is still offered
+   rather than the history collapsing to one entry.
+8. Hide the group containing the previous channel, return to bare playback, and
+   double Down. Confirm recall still works by canonical playlist position.
+9. Change the source URL, let one channel load, then double Down. Confirm the
+   app shows `No previous channel` and does not select a stale index or URL.
+10. Background and foreground the app between two Down taps and confirm the
+    pair is abandoned rather than firing on resume.
+
+Expected: only bare playback intercepts Down; single Down keeps its existing
+immediate behavior; two complete non-repeated taps inside the platform timeout
+swap the two most recent successfully loaded distinct canonical entries; failed
+attempts and same-channel retries do not corrupt the pair; source changes and
+playlist mapping changes reset it; hidden groups and browser reordering do not
+matter; no playlist contents or URLs are persisted or shown. Unexecuted; built
+but not runtime tested.
+
+Result: `__________`
+
 ## Tooling checks and reported build results
 
 Fixture checks were run by the documentation worker. App results are reported
@@ -1041,15 +1088,15 @@ None of these are runtime/device tests.
 | `bash -n scripts/generate_test_media.sh` | Passed |
 | ShellCheck on the shell script | Not run: `shellcheck` is not installed |
 | ffmpeg media generation | Not run: `ffmpeg` is not installed in this environment |
-| App build (latest) | Passed: `BUILD SUCCESSFUL` 2026-12-01 with `--no-daemon`; independent forced unit-test/lint rerun; see [VERIFICATION.md](VERIFICATION.md) |
-| App unit tests (latest) | Passed: 115 tests, 0 failed, 0 skipped |
+| App build (latest) | Passed: `BUILD SUCCESSFUL` 2026-12-06 with `--no-daemon`; see [VERIFICATION.md](VERIFICATION.md) |
+| App unit tests (latest) | Passed: 136 tests, 0 failed, 0 skipped |
 | App lint (latest) | Passed: 0 issues (0 errors, 0 warnings) |
-| Latest `armeabi-v7a` APK | 25,971,728 bytes; SHA-256 `a2bd0b2d92b05d8d86d1cbd1d34374c8c5f67e37869e80d826d3f0e4c0c60dcc` |
-| Installed APK identity | On-device base APK SHA-256 matched the built `armeabi-v7a` artifact |
-| Earlier builds | Historical: 110-test grouped/picture/version/stats, 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
-| APK packaging | Prior split build passed: three per-ABI splits, one ABI and 10 `.so` each, `zipalign -c -P16`; packaging was not re-run for the latest build |
+| Latest `armeabi-v7a` APK | 25,917,253 bytes; SHA-256 `bedab55a58ac3ea4617c626498d2f198a3f5ed5e834cf2f8d09251459288ed60` |
+| Installed APK identity | The previous 115-test build's on-device base APK SHA-256 matched that build's `armeabi-v7a` artifact; the current 136-test build was not installed |
+| Earlier builds | Historical: 115-test four-fix, 110-test grouped/picture/version/stats, 61-test menu/diagnostics/seekbar and 42-test TV-controls builds remain recorded separately |
+| APK packaging | Latest `armeabi-v7a` artifact passed `zipalign -c -P16 4` and `apksigner verify` (V2 debug signer); prior split build also passed three per-ABI splits with 10 `.so` each |
 | Device identification | Chromecast `sabrina`, Android 14/API 34, `armeabi-v7a,armeabi` only, serial `192.168.64.47:45047` |
-| Physical device / emulator | Partial: the latest `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; no playback/settings/seekbar/track/grouping/picture/version/exit/remote test and no logs or screenshots. Emulator not run: KVM inaccessible |
+| Physical device / emulator | Partial: the previous 115-test `armeabi-v7a` APK was installed with `adb install -r` (`firstInstallTime` unchanged, data preserved) and launched to foreground; no playback/settings/seekbar/track/grouping/picture/version/exit/remote test and no logs or screenshots. The current 136-test build was not installed. Emulator not run: KVM inaccessible |
 
 ## Reporting failures
 

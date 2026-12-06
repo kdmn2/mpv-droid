@@ -154,6 +154,11 @@ Key handling while the player screen is shown is implemented in
   Tracks and Channels.
 - **Down:** hide the transport when it is visible. Down is not consumed while
   the menu is open, because that menu needs vertical D-pad navigation.
+- **Double Down (bare playback only):** switch back to the other of the two
+  most recent successfully loaded canonical channels. Only two complete,
+  non-repeated taps inside `ViewConfiguration.getDoubleTapTimeout()` count;
+  single Down keeps its immediate behavior, hiding the transport does not start
+  a pair, and the history is memory-only, source-scoped and never persisted.
 - **Back:** close one layer at a time. A track category returns to the menu
   root; the root menu, a side panel, or the channel browser closes next; then
   the transport hides. With nothing open during loaded playback, Back shows an

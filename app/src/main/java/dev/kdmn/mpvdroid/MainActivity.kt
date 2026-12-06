@@ -38,13 +38,16 @@ import dev.jdtech.mpv.MPVLib
 import dev.kdmn.mpvdroid.core.BackRouting
 import dev.kdmn.mpvdroid.core.BrowserBackDestination
 import dev.kdmn.mpvdroid.core.CenterPressTracker
+import dev.kdmn.mpvdroid.core.ChannelRecall
 import dev.kdmn.mpvdroid.core.ChannelBrowserRow
 import dev.kdmn.mpvdroid.core.ChannelBrowserRowMapper
 import dev.kdmn.mpvdroid.core.ChannelBrowserRows
 import dev.kdmn.mpvdroid.core.ComponentVersion
 import dev.kdmn.mpvdroid.core.ComponentVersions
 import dev.kdmn.mpvdroid.core.ContextMenuFeature
+import dev.kdmn.mpvdroid.core.DoubleTapDownTracker
 import dev.kdmn.mpvdroid.core.PlaybackStatus
+import dev.kdmn.mpvdroid.core.RecalledChannel
 import dev.kdmn.mpvdroid.core.PictureAspect
 import dev.kdmn.mpvdroid.core.PictureScale
 import dev.kdmn.mpvdroid.core.PictureSettings
@@ -172,6 +175,14 @@ class MainActivity : Activity(), MpvController.Listener {
     private val centerTracker = CenterPressTracker()
     private var centerPressActive = false
     private var centerLongTriggered = false
+
+    // Double Down in bare playback toggles the two most recent successfully
+    // loaded channels. The history is memory-only and never persisted.
+    private val downDoubleTap = DoubleTapDownTracker(
+        timeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong(),
+        longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong(),
+    )
+    private val channelRecall = ChannelRecall()
 
     private val centerLongPress = Runnable {
         if (!centerPressActive || centerLongTriggered) return@Runnable
@@ -435,6 +446,7 @@ class MainActivity : Activity(), MpvController.Listener {
         stopTransportTicker()
         stopDiagnosticsTicker()
         cancelCenterPress()
+        downDoubleTap.cancel()
         val player = controller
         // Audio must not keep playing once the activity is no longer visible.
         if (!isFinishing && player != null && !player.isPaused()) {
@@ -559,7 +571,13 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (screen != Screen.PLAYER) return super.dispatchKeyEvent(event)
+        if (screen != Screen.PLAYER) {
+            downDoubleTap.cancel()
+            return super.dispatchKeyEvent(event)
+        }
+        // Any key other than Down abandons a pending double-Down pair. This
+        // covers Up/OK/Back/media keys and any other remote button.
+        if (event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) downDoubleTap.cancel()
 
         if (isCenterKey(event.keyCode)) {
             when (event.action) {
@@ -597,14 +615,48 @@ class MainActivity : Activity(), MpvController.Listener {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        // Let Down move focus from the focused timeline to the
-                        // button row instead of hiding the whole transport.
-                        val onTimeline = transportOverlay.visibility == View.VISIBLE &&
-                            currentFocus === transportProgress
-                        if (!onTimeline) {
-                            hideTransport()
-                            return true
+                    when (event.action) {
+                        KeyEvent.ACTION_DOWN -> {
+                            // Let Down move focus from the focused timeline to
+                            // the button row instead of hiding the transport.
+                            val onTimeline = transportOverlay.visibility == View.VISIBLE &&
+                                currentFocus === transportProgress
+                            when {
+                                onTimeline -> downDoubleTap.cancel()
+                                transportOverlay.visibility == View.VISIBLE -> {
+                                    // Hiding the OSC is a single-Down action and
+                                    // never counts as the first tap.
+                                    downDoubleTap.cancel()
+                                    hideTransport()
+                                    return true
+                                }
+                                streamLoaded -> {
+                                    // Bare playback: count only complete,
+                                    // non-repeated Down taps.
+                                    val repeats = if (event.isLongPress) {
+                                        maxOf(event.repeatCount, 1)
+                                    } else {
+                                        event.repeatCount
+                                    }
+                                    downDoubleTap.beginPress(event.eventTime, repeats)
+                                    return true
+                                }
+                                else -> {
+                                    downDoubleTap.cancel()
+                                    hideTransport()
+                                    return true
+                                }
+                            }
+                        }
+                        KeyEvent.ACTION_UP -> {
+                            if (transportOverlay.visibility != View.VISIBLE &&
+                                downDoubleTap.isTracking()
+                            ) {
+                                if (downDoubleTap.finishPress(event.eventTime)) {
+                                    switchToRecalledChannel()
+                                }
+                                return true
+                            }
                         }
                     }
                 }
@@ -744,6 +796,10 @@ class MainActivity : Activity(), MpvController.Listener {
         currentIndex = -1
         lastFocusedCanonical = 0
         streamLoaded = false
+        // A source reload can change the playlist mapping, so the previous
+        // channel pair must not survive it.
+        channelRecall.clear()
+        downDoubleTap.cancel()
         clearPendingPlaybackState()
 
         showScreen(Screen.PLAYER)
@@ -795,6 +851,80 @@ class MainActivity : Activity(), MpvController.Listener {
                 showPlayerLoading(R.string.loading_channel)
             }
         }
+    }
+
+    /**
+     * Records the entry mpv actually loaded, not the entry the user attempted.
+     * Called only from onFileLoaded after the playlist snapshot is refreshed.
+     */
+    private fun recordSuccessfulChannel() {
+        val index = currentIndex
+        if (index !in channels.indices) return
+        val playlistId = try {
+            controller?.readPlaylistEntryId(index)
+        } catch (_: Throwable) {
+            null
+        }
+        channelRecall.recordLoaded(
+            RecalledChannel(playlistId = playlistId, canonicalIndex = index),
+        )
+    }
+
+    /**
+     * Double Down in bare playback: reselect the other channel of the last two
+     * successful loads. Canonical indices are used directly, so hidden groups
+     * and browser reordering do not affect recall. A stale playlist entry or
+     * missing history is a no-op with a short, URL-free message.
+     */
+    private fun switchToRecalledChannel() {
+        if (destroyed || screen != Screen.PLAYER || !streamLoaded) return
+
+        val target = channelRecall.previous()
+        if (target == null) {
+            showRecallUnavailable()
+            return
+        }
+        if (target.canonicalIndex !in channels.indices) {
+            channelRecall.clear()
+            showRecallUnavailable()
+            return
+        }
+
+        val currentId = try {
+            controller?.readPlaylistEntryId(target.canonicalIndex)
+        } catch (_: Throwable) {
+            null
+        }
+        if (target.playlistId != null && currentId != target.playlistId) {
+            // The playlist mapping changed under the remembered entry.
+            channelRecall.clear()
+            showRecallUnavailable()
+            return
+        }
+
+        val player = controller ?: return
+        when (player.selectChannel(target.canonicalIndex)) {
+            MpvController.SelectionResult.UNAVAILABLE -> {
+                channelRecall.clear()
+                showRecallUnavailable()
+            }
+            MpvController.SelectionResult.ALREADY_CURRENT -> {
+                currentIndex = target.canonicalIndex
+                lastFocusedCanonical = target.canonicalIndex
+                clearPendingPlaybackState()
+                hidePlayerOverlay()
+            }
+            MpvController.SelectionResult.STARTED -> {
+                currentIndex = target.canonicalIndex
+                lastFocusedCanonical = target.canonicalIndex
+                showPlayerLoading(R.string.loading_channel)
+            }
+        }
+    }
+
+    private fun showRecallUnavailable() {
+        if (destroyed) return
+        Toast.makeText(this, R.string.recall_no_previous, Toast.LENGTH_SHORT).show()
     }
 
     private fun showScreen(target: Screen) {
@@ -963,6 +1093,8 @@ class MainActivity : Activity(), MpvController.Listener {
         val snapshot = player.readPlaylist()
         channels = snapshot.labels
         currentIndex = snapshot.currentIndex
+        // A playlist replacement can invalidate old canonical positions.
+        channelRecall.retainValid { entry -> entry.canonicalIndex in channels.indices }
         // Raw URLs stay in memory for metadata matching only. They are never
         // rendered or logged.
         playlistUrls = try {
@@ -1485,6 +1617,7 @@ class MainActivity : Activity(), MpvController.Listener {
         dismissDiagnostics(restoreFocus = false)
         transportOverlay.visibility = View.GONE
         cancelCenterPress()
+        downDoubleTap.cancel()
     }
 
     // --- Settings and diagnostics windows ----------------------------------
@@ -1940,6 +2073,9 @@ class MainActivity : Activity(), MpvController.Listener {
             return
         }
         streamLoaded = true
+        // Only a real file-loaded success is recorded. An attempted channel
+        // selection or a failed load never displaces the last good pair.
+        recordSuccessfulChannel()
         // mpv applies the fixed picture properties per loaded file; reapply
         // the saved choice here as the controller contract expects.
         applyPictureSettings(currentPicture)

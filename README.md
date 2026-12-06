@@ -5,21 +5,23 @@ A deliberately small Android TV wrapper around
 one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
-> **Status: implemented, built, installed and launched; runtime unverified.**
-> The latest four-fix build passed
+> **Status: implemented and built; latest build not installed; runtime
+> unverified.** The latest double-Down channel-recall build passed
 > `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon`
-> with 115 unit tests passing, 0 failed, 0 skipped and lint 0 issues. Its current
-> `armeabi-v7a` artifact is 25,971,728 bytes with SHA-256
-> `a2bd0b2d92b05d8d86d1cbd1d34374c8c5f67e37869e80d826d3f0e4c0c60dcc`. It was
-> installed with `adb install -r` (data preserved) and launched to the
-> foreground on the 32-bit-only Chromecast (`sabrina`, Android 14/API 34,
-> `armeabi-v7a`, serial `192.168.64.47:45047`); the installed base APK hash
-> matched the built artifact. **No UI, control, playback or settings behavior was
-> tested.** The new Back exit confirmation, overlay cleanup and 52 dp transport
-> buttons have not been exercised at runtime, and no logs, screenshots or
-> preference files were read. All playback, menu, settings, seekbar, track,
+> with 136 unit tests passing, 0 failed, 0 skipped and lint 0 issues. Its
+> `armeabi-v7a` artifact is 25,917,253 bytes with SHA-256
+> `bedab55a58ac3ea4617c626498d2f198a3f5ed5e834cf2f8d09251459288ed60`. This
+> build has **not** been installed or launched. The previous 115-test four-fix
+> build remains the last installed artifact: it was installed with
+> `adb install -r` (data preserved) and launched to the foreground on the
+> 32-bit-only Chromecast (`sabrina`, Android 14/API 34, `armeabi-v7a`, serial
+> `192.168.64.47:45047`), and its installed base APK hash matched that build.
+> **No UI, control, playback or settings behavior was tested**, and no logs,
+> screenshots or preference files were read. The new double-Down channel recall,
+> Back exit confirmation, overlay cleanup and 52 dp transport buttons have not
+> been exercised at runtime. All playback, menu, settings, seekbar, track,
 > grouping, overlay, picture, version and remote behavior remains unverified.
-> The prior 110-test build is retained as a separate historical record in
+> The prior builds are retained as historical records in
 > [docs/VERIFICATION.md](docs/VERIFICATION.md); the manual checks in
 > [docs/TESTING.md](docs/TESTING.md) are still unexecuted.
 
@@ -103,6 +105,14 @@ code, font, image or Lua file is imported.
   timeline it moves focus to the play/pause button row; from a focused
   transport button it hides the transport. Up from any transport button returns
   to the timeline. This button-row exception is part of the remote contract.
+- In **bare playback** (no transport, menu, panel, browser, loading or error
+  layer) a double tap of Down switches back to the other channel of the two
+  most recent successfully loaded channels. Only two complete, non-repeated
+  taps inside the platform double-tap timeout count; the first tap has no
+  visible action, a single Down is never delayed, and hiding the transport does
+  not start a pair. The pair is memory-only, resets when the source is
+  reloaded, ignores hidden groups and browser reordering, and never persists
+  playlist contents or URLs.
 - Down must not be consumed inside the menu: vertical D-pad movement there
   navigates the list.
 - Back moves one layer at a time: a track category returns to the menu root,
@@ -220,11 +230,12 @@ the current build. Its behavior is compiled but not runtime verified.
   hidden is kept pending and shown on the current screen instead of the hidden
   player. A Settings write that fails reverts the toggle and shows a Toast.
 
-The latest build ran **115 unit tests, 0 failed**, adding pure JVM coverage for
-Back routing to the earlier grouping parser/matcher/layout, browser rows, compact
-stats, component versions, picture settings, menu/diagnostics/seekbar and
-transport suites. The prior 110-test build and the historical 61-test build
-remain recorded separately in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+The latest build ran **136 unit tests, 0 failed**, adding pure JVM coverage for
+double-Down timing and recent-channel recall to the earlier Back routing,
+grouping parser/matcher/layout, browser rows, compact stats, component versions,
+picture settings, menu/diagnostics/seekbar and transport suites. The prior
+115-test, 110-test and historical 61-test builds remain recorded separately in
+[docs/VERIFICATION.md](docs/VERIFICATION.md).
 Manual runtime checks for all of the above remain unexecuted; see
 [docs/TESTING.md](docs/TESTING.md).
 
@@ -365,11 +376,12 @@ adb shell getprop ro.product.cpu.abilist
 
 The identified Chromecast (`sabrina`, Android 14/API 34) reports only
 `armeabi-v7a,armeabi`, so its installable artifact is
-`app-armeabi-v7a-debug.apk`. The current 115-test artifact was installed with
+`app-armeabi-v7a-debug.apk`. The previous 115-test artifact was installed with
 `adb install -r` (data preserved; `firstInstallTime` unchanged) and launched to
-the foreground there; the installed base APK hash matched the built artifact, and
-no remote or player-control test was run. The prior 110-test and earlier 61-test
-deployments are historical. Installing the wrong APK is not gracefully handled
+the foreground there; the installed base APK hash matched that build, and no
+remote or player-control test was run. The current 136-test double-Down build
+has not been installed. The prior 110-test and earlier 61-test deployments are
+historical. Installing the wrong APK is not gracefully handled
 by Android: it can fail with `INSTALL_FAILED_NO_MATCHING_ABIS`.
 
 Convenience copies in the repository root use unambiguous names:

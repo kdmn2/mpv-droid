@@ -249,6 +249,23 @@ class MpvController(
         return urls
     }
 
+    /**
+     * Returns mpv's stable `playlist/N/id` for one canonical entry.
+     *
+     * The id is unique for the lifetime of the mpv core, so it identifies a
+     * channel even when two entries share a URL, and it changes when the
+     * playlist is replaced. Returns null for an invalid index or an
+     * uninitialised player. The value is never persisted.
+     */
+    fun readPlaylistEntryId(index: Int): Int? {
+        val library = mpv
+        if (!started || released || library == null) return null
+
+        val count = library.getPropertyInt("playlist-count") ?: 0
+        if (index !in 0 until count) return null
+        return library.getPropertyInt("playlist/$index/id")
+    }
+
     fun isPaused(): Boolean {
         val library = mpv
         if (!started || released || library == null) return false

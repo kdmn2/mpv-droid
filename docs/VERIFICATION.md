@@ -127,12 +127,50 @@ for this feature build, so the earlier packaging results are not claimed again
 here. The convenience APKs in the repository root are from the earlier split
 build, do not match these hashes, and were not overwritten.
 
-### Latest four-fix build (latest, 2026-12-01)
+### Latest double-Down channel-recall build (latest, 2026-12-06)
+
+Adds double-Down recall of the two most recent successfully loaded canonical
+channels in bare playback, with pure timing and recall helpers plus JVM tests.
+mpv, libmpv and their configuration are unchanged.
+
+Command (from the repository root, with the user-local toolchain sourced):
+
+```bash
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+```
+
+Result: `BUILD SUCCESSFUL`.
+
+- Unit tests: **136 passed, 0 failed, 0 skipped**.
+- Lint: **0 issues** (0 errors, 0 warnings).
+- Artifact: `app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk`,
+  **25,917,253 bytes**, SHA-256
+  `bedab55a58ac3ea4617c626498d2f198a3f5ed5e834cf2f8d09251459288ed60`.
+
+The same command was then rerun with `--rerun-tasks` (52 of 52 tasks executed)
+to force fresh unit tests, lint and packaging. It again reported
+`BUILD SUCCESSFUL`, 136 tests/0 failed/0 skipped, lint 0 issues, and produced the
+identical `armeabi-v7a` artifact above. The APK was inspected to contain the
+`recall_no_previous` string and the new `ChannelRecall`/`DoubleTapDownTracker`
+classes, so it is the feature build.
+
+The split build also produced `arm64-v8a` and `x86_64` artifacts; only the
+`armeabi-v7a` identity was hashed. Packaging checks were run on that artifact:
+`zipalign -c -P16 4` passed and `apksigner verify --print-certs` reported the
+debug certificate as a V2 signer.
+
+**This build was not installed or launched.** The previous 115-test four-fix
+build remains the last installed artifact. No UI, control, playback or settings
+behavior was tested for this build, and no logs, screenshots or preference files
+were read.
+
+### Four-fix build (previous, 2026-12-01)
 
 This record covers the four-fix build: Back exit confirmation, overlay cleanup
 before diagnostics, shared translucent side panels and fixed 52 dp transport
-buttons. It supersedes the 110-test grouped/picture/version/stats build below,
-which is retained as history.
+buttons. It is superseded by the double-Down build above and supersedes the
+110-test grouped/picture/version/stats build below, which is retained as
+history.
 
 Command (from the repository root, with the user-local toolchain sourced):
 
@@ -299,9 +337,10 @@ not evidence that any runtime control works.
 | ffmpeg media generation | Not run: `ffmpeg` is not installed |
 | Earlier TV playback controls feature build | Passed: `BUILD SUCCESSFUL`, 42 tests, 0 failed, lint 0; historical |
 | Prior menu/diagnostics/seekbar build | Passed: `BUILD SUCCESSFUL`, 61 tests, 0 failed, lint no issues; `armeabi-v7a` 25,859,053 bytes; historical |
-| Latest four-fix build | Passed: `BUILD SUCCESSFUL`, 115 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,971,728 bytes; see above |
-| Latest independent unit/lint verification | Passed: forced fresh execution, 115 tests/0 failed/0 skipped, lint 0 issues |
-| Latest build install/foreground launch | Passed: `adb install -r` of the 25,971,728-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (data preserved); installed base APK SHA-256 matched the built artifact; foreground launch confirmed. No feature/control exercise. |
+| Latest double-Down channel-recall build | Passed: `BUILD SUCCESSFUL`, 136 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,917,253 bytes; independent `--rerun-tasks` rerun matched; not installed; see above |
+| Four-fix build (previous) | Passed: `BUILD SUCCESSFUL`, 115 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,971,728 bytes; see above |
+| Four-fix independent unit/lint verification | Passed: forced fresh execution, 115 tests/0 failed/0 skipped, lint 0 issues |
+| Last installed build (four-fix) install/foreground launch | Passed: `adb install -r` of the 25,971,728-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (data preserved); installed base APK SHA-256 matched that build; foreground launch confirmed. No feature/control exercise. The current 136-test build was not installed. |
 | Prior grouped/picture/version/stats build | Passed: `BUILD SUCCESSFUL`, 110 tests, 0 failed, 0 skipped, lint 0 issues; `armeabi-v7a` 25,900,513 bytes; historical |
 | Prior 110-test independent `--rerun-tasks` verification | Passed: `BUILD SUCCESSFUL` 42s, 52 tasks executed, 110 tests/0 failed/0 skipped, lint 0; all 52 decompressed APK entries identical to the interim artifact; historical |
 | Prior 110-test build install/foreground launch | Passed: `adb install -r` of the 25,900,513-byte `armeabi-v7a` APK with `firstInstallTime` unchanged (20:06:54) and `lastUpdateTime` 21:59:36; foreground launch PID 24892; historical. No feature/control exercise. |
@@ -314,16 +353,19 @@ fixtures return 404. Media-dependent playback is **Blocked**, not Failed.
 
 ## Runtime status
 
-No Android player control has been exercised for any build. The latest 115-test
-build was installed and launched to the foreground, as were the prior 110-test
-and historical 61-test and 42-test APKs. No remote key, overlay, track,
-grouping, picture, version, diagnostics, exit-confirmation or playback check was
-run, and no logs, screenshots or preference files were read. The following are
+No Android player control has been exercised for any build. The latest 136-test
+build was **not** installed. The previous 115-test build was installed and
+launched to the foreground, as were the prior 110-test and historical 61-test
+and 42-test APKs. No remote key, overlay, track, grouping, picture, version,
+diagnostics, exit-confirmation, double-Down recall or playback check was run,
+and no logs, screenshots or preference files were read. The following are
 **unverified** for the latest build:
 
 - URL persistence across force-stop/process death, including a URL with a token;
 - native playlist/channel loading from M3U/HLS, including relative references;
 - TV remote focus, D-pad navigation, Back handling and retry;
+- double-Down channel recall in bare playback, including timing, long holds,
+  failed loads, same-channel retries, hidden groups and source resets;
 - player Back Exit/Cancel confirmation, Cancel/Exit behavior, and browser Back
   returning to the stream without a player <-> browser loop;
 - the transport overlay, long-press menu, track selection and Back layering;

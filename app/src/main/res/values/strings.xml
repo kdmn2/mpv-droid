@@ -37,6 +37,7 @@
     <string name="exit_cancel">Cancel</string>
 
     <string name="transport_title_default">Current stream</string>
+    <string name="recall_no_previous">No previous channel</string>
     <string name="transport_play_description">Play</string>
     <string name="transport_pause_description">Pause</string>
     <string name="transport_rewind_description">Rewind 10 seconds</string>
