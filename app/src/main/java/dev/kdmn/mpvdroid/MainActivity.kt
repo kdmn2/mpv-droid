@@ -3,18 +3,15 @@ package dev.kdmn.mpvdroid
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.os.SystemClock
-import dev.kdmn.mpvdroid.core.ReconnectPolicy
-import dev.kdmn.mpvdroid.core.MpvOptionCatalog
-import dev.kdmn.mpvdroid.core.MpvOption
-import dev.kdmn.mpvdroid.core.MpvConf
-import android.text.InputType
 import android.content.Context
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
+import android.text.format.DateFormat
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -43,24 +40,31 @@ import dev.jdtech.mpv.MPVLib
 import dev.kdmn.mpvdroid.core.BackRouting
 import dev.kdmn.mpvdroid.core.BrowserBackDestination
 import dev.kdmn.mpvdroid.core.CenterPressTracker
-import dev.kdmn.mpvdroid.core.ChannelStep
-import dev.kdmn.mpvdroid.core.ChannelRecall
 import dev.kdmn.mpvdroid.core.ChannelBrowserRow
 import dev.kdmn.mpvdroid.core.ChannelBrowserRowMapper
 import dev.kdmn.mpvdroid.core.ChannelBrowserRows
+import dev.kdmn.mpvdroid.core.ChannelRecall
+import dev.kdmn.mpvdroid.core.ChannelStep
 import dev.kdmn.mpvdroid.core.ComponentVersion
 import dev.kdmn.mpvdroid.core.ComponentVersions
 import dev.kdmn.mpvdroid.core.ContextMenuFeature
 import dev.kdmn.mpvdroid.core.DoubleTapDownTracker
-import dev.kdmn.mpvdroid.core.PlaybackStatus
-import dev.kdmn.mpvdroid.core.RecalledChannel
+import dev.kdmn.mpvdroid.core.EpgGuide
+import dev.kdmn.mpvdroid.core.GroupMetadataEntry
+import dev.kdmn.mpvdroid.core.MpvConf
+import dev.kdmn.mpvdroid.core.MpvOption
+import dev.kdmn.mpvdroid.core.MpvOptionCatalog
+import dev.kdmn.mpvdroid.core.NowNext
 import dev.kdmn.mpvdroid.core.PictureAspect
 import dev.kdmn.mpvdroid.core.PictureScale
 import dev.kdmn.mpvdroid.core.PictureSettings
 import dev.kdmn.mpvdroid.core.PictureZoom
+import dev.kdmn.mpvdroid.core.PlaybackStatus
 import dev.kdmn.mpvdroid.core.PlayerBackDestination
 import dev.kdmn.mpvdroid.core.PlaylistGroupMatcher
 import dev.kdmn.mpvdroid.core.PlaylistGroupMetadata
+import dev.kdmn.mpvdroid.core.RecalledChannel
+import dev.kdmn.mpvdroid.core.ReconnectPolicy
 import dev.kdmn.mpvdroid.core.SecondStreamTargets
 import dev.kdmn.mpvdroid.core.StreamIdentity
 import dev.kdmn.mpvdroid.core.StreamSwapCoordinator
@@ -70,6 +74,7 @@ import dev.kdmn.mpvdroid.core.TrackInfo
 import dev.kdmn.mpvdroid.core.TrackKind
 import dev.kdmn.mpvdroid.core.UrlValidation
 import dev.kdmn.mpvdroid.core.UrlValidator
+import java.util.Date
 import kotlin.math.roundToInt
 
 class MainActivity : Activity(), MpvController.Listener {
@@ -88,6 +93,17 @@ class MainActivity : Activity(), MpvController.Listener {
     private lateinit var urlInput: EditText
     private lateinit var urlError: TextView
     private lateinit var openButton: Button
+    private lateinit var openButton2: Button
+    private lateinit var urlInputs: List<EditText>
+    private lateinit var epgInputs: List<EditText>
+    private lateinit var sourceButton: Button
+    private lateinit var transportEpg: TextView
+    private var activeSource = 0
+
+    private var channelEntries: List<GroupMetadataEntry?> = emptyList()
+    private var epgGuide: EpgGuide? = null
+    private var epgLoadedAt = 0L
+    private var epgLoader: EpgLoader? = null
     private lateinit var urlSettingsButton: Button
     private lateinit var versionsSummary: TextView
     private lateinit var versionsScroll: ScrollView
@@ -333,17 +349,28 @@ class MainActivity : Activity(), MpvController.Listener {
             openSettings(SettingsReturn.BROWSER)
         }
 
-        urlInput.setText(savedUrls.load())
-        urlInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
-                openUrl()
-                true
-            } else {
-                false
+        activeSource = savedUrls.activeSource()
+        for (source in 0 until SavedUrlStore.SOURCES) {
+            urlInputs[source].setText(savedUrls.load(source))
+            epgInputs[source].setText(savedUrls.loadEpg(source))
+            for (input in listOf(urlInputs[source], epgInputs[source])) {
+                input.setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == EditorInfo.IME_ACTION_GO ||
+                        actionId == EditorInfo.IME_ACTION_DONE
+                    ) {
+                        openUrl(source)
+                        true
+                    } else {
+                        false
+                    }
+                }
             }
         }
 
-        openButton.setOnClickListener { openUrl() }
+        openButton.setOnClickListener { openUrl(0) }
+        openButton2.setOnClickListener { openUrl(1) }
+        sourceButton.setOnClickListener { switchSource() }
+        channelAdapter.programme = { index -> nowNext(index)?.now?.title }
         urlSettingsButton.setOnClickListener { openSettings(SettingsReturn.URL) }
         retryButton.setOnClickListener { retryCurrent() }
         editButton.setOnClickListener { editUrl() }
@@ -400,6 +427,7 @@ class MainActivity : Activity(), MpvController.Listener {
         if (!playerAvailable) {
             showUrlError(R.string.url_error_player)
             openButton.isEnabled = false
+            openButton2.isEnabled = false
         }
         secondStream = SecondStreamCoordinator(
             this,
@@ -423,9 +451,11 @@ class MainActivity : Activity(), MpvController.Listener {
         showScreen(Screen.URL)
         registerBackCallback()
         // Reopen the saved source straight away on a fresh launch.
-        if (savedInstanceState == null && playerAvailable && savedUrls.load().isNotBlank()) {
-            resumeChannel = savedUrls.loadChannel()
-            openUrl()
+        if (savedInstanceState == null && playerAvailable &&
+            savedUrls.load(activeSource).isNotBlank()
+        ) {
+            resumeChannel = savedUrls.loadChannel(activeSource)
+            openUrl(activeSource)
         }
     }
 
@@ -452,6 +482,11 @@ class MainActivity : Activity(), MpvController.Listener {
         urlInput = findViewById(R.id.urlInput)
         urlError = findViewById(R.id.urlError)
         openButton = findViewById(R.id.openButton)
+        openButton2 = findViewById(R.id.openButton2)
+        urlInputs = listOf(urlInput, findViewById(R.id.urlInput2))
+        epgInputs = listOf(findViewById(R.id.epgInput), findViewById(R.id.epgInput2))
+        sourceButton = findViewById(R.id.sourceButton)
+        transportEpg = findViewById(R.id.transportEpg)
         urlSettingsButton = findViewById(R.id.urlSettingsButton)
         versionsSummary = findViewById(R.id.versionsSummary)
         versionsScroll = findViewById(R.id.versionsScroll)
@@ -579,6 +614,8 @@ class MainActivity : Activity(), MpvController.Listener {
         cancelGroupLoad()
         groupLoader?.close()
         groupLoader = null
+        epgLoader?.close()
+        epgLoader = null
         findViewById<SurfaceView>(R.id.surfaceView).holder.removeCallback(surfaceCallback)
         // Release order matters: the AAR shares process-global native state, so
         // the main instance is always torn down before the secondary one.
@@ -906,26 +943,54 @@ class MainActivity : Activity(), MpvController.Listener {
             view == channelsButton ||
             view == settingsButton
 
-    private fun openUrl() {
+    /** Saves every source as typed, then plays [source]. */
+    private fun openUrl(source: Int) {
         if (!playerAvailable) {
             showUrlError(R.string.url_error_player)
             return
         }
 
-        when (val validation = UrlValidator.validate(urlInput.text?.toString().orEmpty())) {
-            is UrlValidation.Valid -> {
-                urlError.visibility = View.GONE
-                if (!savedUrls.save(validation.url)) {
-                    showUrlError(R.string.url_error_save)
-                    return
+        val urls = ArrayList<String>(SavedUrlStore.SOURCES)
+        for (index in 0 until SavedUrlStore.SOURCES) {
+            val url = urlInputs[index].text?.toString().orEmpty().trim()
+            val epg = epgInputs[index].text?.toString().orEmpty().trim()
+            // Only the source being opened has to be filled in.
+            for ((text, required) in listOf(url to (index == source), epg to false)) {
+                if (text.isEmpty() && !required) continue
+                when (UrlValidator.validate(text)) {
+                    is UrlValidation.Valid -> Unit
+                    UrlValidation.Empty -> return showUrlError(R.string.url_error_empty)
+                    UrlValidation.UnsupportedScheme ->
+                        return showUrlError(R.string.url_error_scheme)
+                    UrlValidation.MissingHost -> return showUrlError(R.string.url_error_host)
                 }
-                currentUrl = validation.url
-                startPlayback(validation.url)
             }
-            UrlValidation.Empty -> showUrlError(R.string.url_error_empty)
-            UrlValidation.UnsupportedScheme -> showUrlError(R.string.url_error_scheme)
-            UrlValidation.MissingHost -> showUrlError(R.string.url_error_host)
+            if (!savedUrls.save(index, url, epg)) return showUrlError(R.string.url_error_save)
+            urls.add(url)
         }
+
+        urlError.visibility = View.GONE
+        if (source != activeSource) resumeChannel = savedUrls.loadChannel(source)
+        useSource(source)
+        startPlayback(urls[source])
+    }
+
+    private fun useSource(source: Int) {
+        activeSource = source
+        savedUrls.setActiveSource(source)
+    }
+
+    private fun hasTwoSources(): Boolean =
+        (0 until SavedUrlStore.SOURCES).all { savedUrls.load(it).isNotBlank() }
+
+    private fun switchSource() {
+        if (!playerAvailable || !hasTwoSources()) return
+        val source = 1 - activeSource
+        hideContextMenu()
+        useSource(source)
+        startPlayback(savedUrls.load(source))
+        resumeUrl = null
+        resumeChannel = savedUrls.loadChannel(source)
     }
 
     private fun startPlayback(url: String) {
@@ -1438,8 +1503,9 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun focusUrlInput() {
         urlInput.post {
             if (destroyed || screen != Screen.URL) return@post
-            urlInput.requestFocus()
-            urlInput.setSelection(urlInput.text.length)
+            val input = urlInputs[activeSource]
+            input.requestFocus()
+            input.setSelection(input.text.length)
         }
     }
 
@@ -1524,16 +1590,16 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun recomputeGroups() {
         val metadata = groupMetadata
-        val matched = if (metadata == null || playlistUrls.isEmpty()) {
+        channelEntries = if (metadata == null || playlistUrls.isEmpty()) {
             emptyList()
         } else {
             try {
-                PlaylistGroupMatcher.groupsFor(playlistUrls, metadata)
+                PlaylistGroupMatcher.entriesFor(playlistUrls, metadata)
             } catch (_: Throwable) {
                 emptyList()
             }
         }
-        groupAssignments = List(channels.size) { index -> matched.getOrNull(index) }
+        groupAssignments = List(channels.size) { index -> channelEntries.getOrNull(index)?.group }
     }
 
     private fun visibleChannelRows(): ChannelBrowserRows {
@@ -1555,6 +1621,9 @@ class MainActivity : Activity(), MpvController.Listener {
         browserRows = visibleChannelRows()
 
         updateBrowserHeader()
+        sourceButton.visibility =
+            if (!secondaryBrowserMode && hasTwoSources()) View.VISIBLE else View.GONE
+        sourceButton.text = getString(R.string.source_current, activeSource + 1)
 
         val hasChannels = browserRows.channelCount > 0
         channelList.visibility = if (hasChannels) View.VISIBLE else View.GONE
@@ -1583,6 +1652,7 @@ class MainActivity : Activity(), MpvController.Listener {
             return
         }
         secondaryBrowserMode = false
+        refreshEpgIfStale()
         hidePlayerControls()
         refreshChannels()
         showScreen(Screen.LIST)
@@ -1690,6 +1760,7 @@ class MainActivity : Activity(), MpvController.Listener {
                 groupMetadata = metadata
                 recomputeGroups()
                 onGroupsUpdated()
+                loadEpg()
             }
         }
     }
@@ -1699,6 +1770,47 @@ class MainActivity : Activity(), MpvController.Listener {
         groupLoadUrl = null
         groupMetadata = null
         groupLoader?.cancel()
+        channelEntries = emptyList()
+        epgGuide = null
+        epgLoadedAt = 0L
+        epgLoader?.cancel()
+    }
+
+    // --- Programme guide ----------------------------------------------------
+
+    /** The source's own guide URL wins over the one named in its playlist. */
+    private fun loadEpg() {
+        val metadata = groupMetadata ?: return
+        val url = savedUrls.loadEpg(activeSource).ifBlank { metadata.epgUrl.orEmpty() }
+        if (url.isBlank() || metadata.entries.isEmpty()) return
+        epgLoadedAt = SystemClock.elapsedRealtime()
+        val loader = epgLoader ?: EpgLoader().also { epgLoader = it }
+        loader.load(url, metadata.entries) { guide ->
+            if (destroyed || guide == null) return@load
+            epgGuide = guide
+            if (screen == Screen.LIST) channelAdapter.notifyDataSetChanged()
+            updateTransport()
+        }
+    }
+
+    private fun refreshEpgIfStale() {
+        if (epgLoadedAt > 0L && SystemClock.elapsedRealtime() - epgLoadedAt > EPG_REFRESH_MS) {
+            loadEpg()
+        }
+    }
+
+    private fun nowNext(index: Int): NowNext? {
+        val entry = channelEntries.getOrNull(index) ?: return null
+        return epgGuide?.nowNext(entry, System.currentTimeMillis())
+    }
+
+    private fun programmeLine(index: Int): String? {
+        val guide = nowNext(index) ?: return null
+        val clock = DateFormat.getTimeFormat(this)
+        return listOfNotNull(
+            guide.now?.let { getString(R.string.epg_now, it.title, clock.format(Date(it.stop))) },
+            guide.next?.let { getString(R.string.epg_next, clock.format(Date(it.start)), it.title) },
+        ).joinToString("   ·   ")
     }
 
     private fun onGroupsUpdated() {
@@ -1752,7 +1864,8 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun showChannelBanner() {
         val name = channels.getOrNull(currentIndex) ?: return
-        channelBanner.text = name
+        val now = nowNext(currentIndex)?.now?.title
+        channelBanner.text = if (now == null) name else "$name\n$now"
         channelBanner.visibility = View.VISIBLE
         uiHandler.removeCallbacks(bannerHider)
         uiHandler.postDelayed(bannerHider, BANNER_MS)
@@ -1814,6 +1927,7 @@ class MainActivity : Activity(), MpvController.Listener {
         if (contextOverlay.visibility == View.VISIBLE) return
         if (settingsOverlay.visibility == View.VISIBLE) return
         if (diagnosticsOverlay.visibility == View.VISIBLE) return
+        refreshEpgIfStale()
         transportOverlay.visibility = View.VISIBLE
         channelBanner.visibility = View.GONE
         startTransportTicker()
@@ -1853,6 +1967,9 @@ class MainActivity : Activity(), MpvController.Listener {
             ?: getString(R.string.transport_title_default)
         if (transportTitle.text != title) transportTitle.text = title
         updateCompactStats()
+        val programme = programmeLine(currentIndex)
+        if (transportEpg.text.toString() != programme.orEmpty()) transportEpg.text = programme
+        transportEpg.visibility = if (programme == null) View.GONE else View.VISIBLE
 
         transportPosition.text = TimeFormat.clock(status.positionSeconds)
         transportDuration.text = TimeFormat.clock(status.durationSeconds)
@@ -2067,6 +2184,10 @@ class MainActivity : Activity(), MpvController.Listener {
             )
         }
         rows.add(MenuRow(getString(R.string.menu_reload_playlist)) { reloadPlaylist() })
+        if (hasTwoSources()) {
+            val other = getString(R.string.source_switch, 2 - activeSource)
+            rows.add(MenuRow(other) { switchSource() })
+        }
         if (ContextMenuFeature.SECOND_STREAM in visible) {
             rows.add(
                 MenuRow(getString(R.string.menu_second_stream)) {
@@ -2836,7 +2957,7 @@ class MainActivity : Activity(), MpvController.Listener {
         // the first playlist entry never enters the recall history.
         if (resumeRememberedChannel()) return
         streamLoaded = true
-        savedUrls.saveChannel(currentIndex)
+        savedUrls.saveChannel(activeSource, currentIndex)
         lastLoadedIndex = currentIndex
         reconnectPolicy.onLoaded(SystemClock.elapsedRealtime())
         channelBanner.visibility = View.GONE
@@ -2940,6 +3061,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private companion object {
         const val SEEK_STEP_SECONDS = 10
+        const val EPG_REFRESH_MS = 6 * 60 * 60 * 1000L
         const val SEEK_MAX = 1000
         const val TRANSPORT_TICK_MS = 500L
         const val TRANSPORT_HIDE_MS = 5_000L

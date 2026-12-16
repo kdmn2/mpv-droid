@@ -24,6 +24,9 @@ class ChannelBrowserAdapter(
 
     private var nowPlaying = -1
 
+    /** What is on now, per canonical index; null hides the second line. */
+    var programme: (Int) -> String? = { null }
+
     fun submit(rows: ChannelBrowserRows, nowPlaying: Int) {
         this.rows = rows
         this.nowPlaying = nowPlaying
@@ -53,24 +56,28 @@ class ChannelBrowserAdapter(
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
         val row = rows.rowAt(position)
         val view = convertView ?: inflate(parent, getItemViewType(position))
-        if (view !is TextView) return view
+        val title = view as? TextView ?: view.findViewById(android.R.id.text1)
+        val detail = view.findViewById<TextView?>(android.R.id.text2)
 
         when (row) {
             is ChannelBrowserRow.GroupHeader -> {
-                view.text = row.group ?: context.getString(R.string.groups_ungrouped)
+                title.text = row.group ?: context.getString(R.string.groups_ungrouped)
             }
             is ChannelBrowserRow.Channel -> {
                 val playing = row.canonicalIndex == nowPlaying
-                view.text = if (playing) {
+                title.text = if (playing) {
                     context.getString(R.string.channels_now_playing, row.label)
                 } else {
                     row.label
                 }
-                view.setTextColor(
+                title.setTextColor(
                     context.getColor(if (playing) R.color.accent else R.color.text),
                 )
+                val now = programme(row.canonicalIndex)
+                detail?.text = now
+                detail?.visibility = if (now == null) View.GONE else View.VISIBLE
             }
-            null -> view.text = ""
+            null -> title.text = ""
         }
         return view
     }

@@ -35,7 +35,7 @@ class PlaylistGroupsTest {
                 ),
                 GroupMetadataEntry("rtsp://example.test/stream?x=1", "Local"),
             ),
-            metadata.entries,
+            metadata.entries.map { GroupMetadataEntry(it.url, it.group) },
         )
     }
 
@@ -62,7 +62,7 @@ class PlaylistGroupsTest {
 
         assertEquals(
             listOf(GroupMetadataEntry("https://example.test/one", "News")),
-            metadata.entries,
+            metadata.entries.map { GroupMetadataEntry(it.url, it.group) },
         )
     }
 
@@ -127,7 +127,7 @@ class PlaylistGroupsTest {
 
     @Test
     fun oversizedTextIsRejectedAndEntryCountIsBounded() {
-        val oversized = "x".repeat(5 * 1024 * 1024 + 1)
+        val oversized = "x".repeat(16 * 1024 * 1024 + 1)
         assertTrue(PlaylistGroupParser.parse(oversized, base).entries.isEmpty())
 
         val builder = StringBuilder()

@@ -3,32 +3,53 @@ package dev.kdmn.mpvdroid
 import android.content.Context
 
 /**
- * Persists the last URL and the number of the last channel in it. Playlist
- * entries and any credentials embedded in the URL are not saved elsewhere.
+ * Persists the playlist sources: for each, its URL, an optional EPG URL and the
+ * number of the last channel. Playlist entries and any credentials embedded in
+ * a URL are not saved elsewhere.
  */
 class SavedUrlStore(context: Context) {
     private val preferences = context.applicationContext
         .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun load(): String = preferences.getString(KEY_URL, null).orEmpty()
+    fun load(source: Int): String = preferences.getString(key(KEY_URL, source), null).orEmpty()
 
-    /** Uses commit() so the URL survives an immediate process kill after load. */
-    fun save(url: String): Boolean {
-        val editor = preferences.edit().putString(KEY_URL, url)
+    fun loadEpg(source: Int): String = preferences.getString(key(KEY_EPG, source), null).orEmpty()
+
+    /** The source that was playing last; falls back to the first one. */
+    fun activeSource(): Int =
+        preferences.getInt(KEY_ACTIVE, 0).takeIf { it in 0 until SOURCES && load(it).isNotBlank() } ?: 0
+
+    fun setActiveSource(source: Int) {
+        preferences.edit().putInt(KEY_ACTIVE, source).apply()
+    }
+
+    /** Uses commit() so the URLs survive an immediate process kill after load. */
+    fun save(source: Int, url: String, epgUrl: String): Boolean {
+        val editor = preferences.edit()
+            .putString(key(KEY_URL, source), url)
+            .putString(key(KEY_EPG, source), epgUrl)
         // A channel number only means something within its own source.
-        if (url != load()) editor.remove(KEY_CHANNEL)
+        if (url != load(source)) editor.remove(key(KEY_CHANNEL, source))
         return editor.commit()
     }
 
-    fun loadChannel(): Int? = preferences.getInt(KEY_CHANNEL, -1).takeIf { it >= 0 }
+    fun loadChannel(source: Int): Int? =
+        preferences.getInt(key(KEY_CHANNEL, source), -1).takeIf { it >= 0 }
 
-    fun saveChannel(index: Int) {
-        if (index >= 0) preferences.edit().putInt(KEY_CHANNEL, index).apply()
+    fun saveChannel(source: Int, index: Int) {
+        if (index >= 0) preferences.edit().putInt(key(KEY_CHANNEL, source), index).apply()
     }
 
-    private companion object {
-        const val PREFERENCES_NAME = "mpv_droid"
-        const val KEY_URL = "url"
-        const val KEY_CHANNEL = "channel"
+    // The first source keeps the keys used before there was a second one.
+    private fun key(name: String, source: Int): String =
+        if (source == 0) name else "${name}_${source + 1}"
+
+    companion object {
+        const val SOURCES = 2
+        private const val PREFERENCES_NAME = "mpv_droid"
+        private const val KEY_URL = "url"
+        private const val KEY_EPG = "epg"
+        private const val KEY_CHANNEL = "channel"
+        private const val KEY_ACTIVE = "source"
     }
 }

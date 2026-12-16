@@ -7,10 +7,21 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
 /** One parsed playlist entry. The URL is the key used for exact matching. */
-data class GroupMetadataEntry(val url: String, val group: String?)
+data class GroupMetadataEntry(
+    val url: String,
+    val group: String?,
+    /** Guide matching keys: `tvg-id`, `tvg-name` and the entry title. */
+    val tvgId: String? = null,
+    val tvgName: String? = null,
+    val title: String? = null,
+)
 
 /** Metadata extracted from a playlist, in its original entry order. */
-data class PlaylistGroupMetadata(val entries: List<GroupMetadataEntry>)
+data class PlaylistGroupMetadata(
+    val entries: List<GroupMetadataEntry>,
+    /** The guide URL named by the playlist header, if any. */
+    val epgUrl: String? = null,
+)
 
 /**
  * Extracts optional group names from an M3U playlist.
@@ -26,7 +37,7 @@ data class PlaylistGroupMetadata(val entries: List<GroupMetadataEntry>)
  * stripped.
  */
 object PlaylistGroupParser {
-    private const val MAX_TEXT_LENGTH = 5 * 1024 * 1024
+    private const val MAX_TEXT_LENGTH = 16 * 1024 * 1024
     private const val MAX_ENTRIES = 20_000
     private const val MAX_GROUP_LENGTH = 120
 
@@ -53,6 +64,10 @@ object PlaylistGroupParser {
         var pendingGroupOverride = false
         var pendingGroup: String? = null
         var sectionGroup: String? = null
+        var epgUrl: String? = null
+        var tvgId: String? = null
+        var tvgName: String? = null
+        var title: String? = null
 
         for (rawLine in source.lineSequence()) {
             val line = rawLine.trim()
@@ -64,6 +79,15 @@ object PlaylistGroupParser {
                     return PlaylistGroupMetadata(emptyList())
                 }
 
+                if (line.startsWith("#EXTM3U", ignoreCase = true)) {
+                    val header = line.substring("#EXTM3U".length)
+                    val named = attribute(header, "url-tvg") ?: attribute(header, "x-tvg-url")
+                    // Several guides may be listed; the first one is used.
+                    epgUrl = named?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
+                        ?.let { resolveUrl(it, baseUri) }
+                    continue
+                }
+
                 val extinf = directivePayload(line, "#EXTINF")
                 if (extinf != null) {
                     pendingEntry = true
@@ -72,7 +96,13 @@ object PlaylistGroupParser {
                     pendingGroupOverride = false
                     pendingGroup = null
 
-                    val rawGroup = groupTitle(extinf)
+                    val head = attributesBeforeTitle(extinf)
+                    tvgId = attribute(head, "tvg-id")?.trim()?.takeIf { it.isNotEmpty() }
+                    tvgName = attribute(head, "tvg-name")?.trim()?.takeIf { it.isNotEmpty() }
+                    title = extinf.substring(head.length).removePrefix(",").trim()
+                        .takeIf { it.isNotEmpty() }
+
+                    val rawGroup = attribute(head, "group-title")
                     if (rawGroup != null) {
                         entryGroupSpecified = true
                         entryGroup = sanitizeGroup(rawGroup)
@@ -99,7 +129,12 @@ object PlaylistGroupParser {
                 pendingGroupOverride -> pendingGroup
                 else -> sectionGroup
             }
-            entries.add(GroupMetadataEntry(resolveUrl(line, baseUri), group))
+            entries.add(
+                GroupMetadataEntry(resolveUrl(line, baseUri), group, tvgId, tvgName, title),
+            )
+            tvgId = null
+            tvgName = null
+            title = null
 
             pendingEntry = false
             entryGroupSpecified = false
@@ -108,7 +143,7 @@ object PlaylistGroupParser {
             pendingGroup = null
         }
 
-        return PlaylistGroupMetadata(entries)
+        return PlaylistGroupMetadata(entries, epgUrl)
     }
 
     /**
@@ -160,12 +195,11 @@ object PlaylistGroupParser {
     }
 
     /**
-     * Returns the raw group-title value, or null when the attribute is absent.
-     * An explicitly empty attribute returns an empty string so it can override
-     * an inherited section group.
+     * Returns the raw value of [name], or null when the attribute is absent. An
+     * explicitly empty attribute returns an empty string so that an empty
+     * group-title can override an inherited section group.
      */
-    private fun groupTitle(extinf: String): String? {
-        val head = attributesBeforeTitle(extinf)
+    private fun attribute(head: String, name: String): String? {
         var index = 0
 
         while (index < head.length) {
@@ -195,7 +229,7 @@ object PlaylistGroupParser {
                 readUnquotedValue(head, index)
             }
 
-            if (key.equals("group-title", ignoreCase = true)) return value.first
+            if (key.equals(name, ignoreCase = true)) return value.first
             index = value.second
         }
 
@@ -272,19 +306,24 @@ object PlaylistGroupMatcher {
     fun groupsFor(
         playlistUrls: List<String>,
         metadata: PlaylistGroupMetadata,
-    ): List<String?> {
-        val groupsByUrl = HashMap<String, MutableList<String?>>()
+    ): List<String?> = entriesFor(playlistUrls, metadata).map { it?.group }
+
+    fun entriesFor(
+        playlistUrls: List<String>,
+        metadata: PlaylistGroupMetadata,
+    ): List<GroupMetadataEntry?> {
+        val entriesByUrl = HashMap<String, MutableList<GroupMetadataEntry>>()
         for (entry in metadata.entries) {
-            groupsByUrl.getOrPut(entry.url) { ArrayList() }.add(entry.group)
+            entriesByUrl.getOrPut(entry.url) { ArrayList() }.add(entry)
         }
 
         val used = HashMap<String, Int>()
         return playlistUrls.map { url ->
-            val groups = groupsByUrl[url] ?: return@map null
+            val entries = entriesByUrl[url] ?: return@map null
             val index = used[url] ?: 0
-            if (index >= groups.size) return@map null
+            if (index >= entries.size) return@map null
             used[url] = index + 1
-            groups[index]
+            entries[index]
         }
     }
 }

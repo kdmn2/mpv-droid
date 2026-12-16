@@ -206,7 +206,7 @@ class PlaylistGroupLoader {
         const val CONNECT_TIMEOUT_MS = 10_000
         const val READ_TIMEOUT_MS = 15_000
         const val MAX_REDIRECTS = 5
-        const val MAX_BYTES = 5 * 1024 * 1024
+        const val MAX_BYTES = 16 * 1024 * 1024
         const val READ_BUFFER_SIZE = 8 * 1024
         val REDIRECT_CODES = 300..399
     }
