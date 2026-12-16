@@ -6,6 +6,7 @@ import dev.kdmn.mpvdroid.core.EpgGuide
 import dev.kdmn.mpvdroid.core.GroupMetadataEntry
 import dev.kdmn.mpvdroid.core.XmltvParser
 import java.io.BufferedInputStream
+import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
@@ -59,6 +60,8 @@ class EpgLoader {
     }
 
     private fun fetch(url: String, entries: List<GroupMetadataEntry>): EpgGuide? {
+        // An uploaded guide is already on this device.
+        if (url.startsWith("/")) return parse(File(url).inputStream(), entries)
         var current = URI(url.trim())
         repeat(MAX_REDIRECTS + 1) {
             val scheme = current.scheme?.lowercase()
@@ -74,16 +77,18 @@ class EpgLoader {
                     current = current.resolve(connection.getHeaderField("Location") ?: return null)
                 } else {
                     if (code !in 200..299) return null
-                    val now = System.currentTimeMillis()
-                    return decompressed(connection.inputStream).use { stream ->
-                        XmltvParser.parse(stream, entries, now - PAST_MS, now + AHEAD_MS)
-                    }
+                    return parse(connection.inputStream, entries)
                 }
             } finally {
                 connection.disconnect()
             }
         }
         return null
+    }
+
+    private fun parse(raw: InputStream, entries: List<GroupMetadataEntry>): EpgGuide {
+        val now = System.currentTimeMillis()
+        return decompressed(raw).use { XmltvParser.parse(it, entries, now - PAST_MS, now + AHEAD_MS) }
     }
 
     private fun decompressed(raw: InputStream): InputStream {

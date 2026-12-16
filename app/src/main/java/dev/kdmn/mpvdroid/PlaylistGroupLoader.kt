@@ -8,6 +8,7 @@ import dev.kdmn.mpvdroid.core.PlaylistGroupText
 import dev.kdmn.mpvdroid.core.UrlValidation
 import dev.kdmn.mpvdroid.core.UrlValidator
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
@@ -51,7 +52,9 @@ class PlaylistGroupLoader {
 
         if (closed) return
 
-        val source = validateSource(url)
+        // An uploaded playlist is already on this device.
+        val local = url.takeIf { it.startsWith("/") }
+        val source = local ?: validateSource(url)
         if (source == null) {
             postResult(requestGeneration, callback, null)
             return
@@ -60,7 +63,11 @@ class PlaylistGroupLoader {
         try {
             executor.execute {
                 val result = try {
-                    fetch(source, requestGeneration)
+                    if (local != null) {
+                        read(local, requestGeneration)
+                    } else {
+                        fetch(source, requestGeneration)
+                    }
                 } catch (_: Throwable) {
                     null
                 } finally {
@@ -103,6 +110,11 @@ class PlaylistGroupLoader {
         val connection = activeConnection
         activeConnection = null
         runCatching { connection?.disconnect() }
+    }
+
+    private fun read(path: String, requestGeneration: Int): PlaylistGroupMetadata? {
+        val bytes = File(path).inputStream().use { readBounded(it, requestGeneration) } ?: return null
+        return PlaylistGroupParser.parse(PlaylistGroupText.decode(bytes), path)
     }
 
     private fun fetch(initialUrl: String, requestGeneration: Int): PlaylistGroupMetadata? {

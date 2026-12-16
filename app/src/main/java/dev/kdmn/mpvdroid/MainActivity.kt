@@ -72,9 +72,17 @@ import dev.kdmn.mpvdroid.core.TimeFormat
 import dev.kdmn.mpvdroid.core.TrackChoice
 import dev.kdmn.mpvdroid.core.TrackInfo
 import dev.kdmn.mpvdroid.core.TrackKind
+import dev.kdmn.mpvdroid.core.UploadServer
+import dev.kdmn.mpvdroid.core.UploadedFiles
 import dev.kdmn.mpvdroid.core.UrlValidation
 import dev.kdmn.mpvdroid.core.UrlValidator
+import java.io.File
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.security.SecureRandom
 import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : Activity(), MpvController.Listener {
@@ -97,6 +105,10 @@ class MainActivity : Activity(), MpvController.Listener {
     private lateinit var urlInputs: List<EditText>
     private lateinit var epgInputs: List<EditText>
     private lateinit var sourceButton: Button
+    private lateinit var uploadButton: Button
+    private var uploadServer: UploadServer? = null
+    private var uploadDialog: AlertDialog? = null
+    private val uploadDirectory by lazy { File(filesDir, "uploads") }
     private lateinit var transportEpg: TextView
     private var activeSource = 0
 
@@ -369,6 +381,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
         openButton.setOnClickListener { openUrl(0) }
         openButton2.setOnClickListener { openUrl(1) }
+        uploadButton.setOnClickListener { showUploadScreen() }
         sourceButton.setOnClickListener { switchSource() }
         channelAdapter.programme = { index -> nowNext(index)?.now?.title }
         urlSettingsButton.setOnClickListener { openSettings(SettingsReturn.URL) }
@@ -486,6 +499,7 @@ class MainActivity : Activity(), MpvController.Listener {
         urlInputs = listOf(urlInput, findViewById(R.id.urlInput2))
         epgInputs = listOf(findViewById(R.id.epgInput), findViewById(R.id.epgInput2))
         sourceButton = findViewById(R.id.sourceButton)
+        uploadButton = findViewById(R.id.uploadButton)
         transportEpg = findViewById(R.id.transportEpg)
         urlSettingsButton = findViewById(R.id.urlSettingsButton)
         versionsSummary = findViewById(R.id.versionsSummary)
@@ -571,6 +585,7 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     override fun onStop() {
+        closeUploadScreen()
         // Panels are kept across a lifecycle stop; only their timers stop.
         // They are restored with the correct focus and ticker on resume.
         stopTransportTicker()
@@ -957,6 +972,12 @@ class MainActivity : Activity(), MpvController.Listener {
             // Only the source being opened has to be filled in.
             for ((text, required) in listOf(url to (index == source), epg to false)) {
                 if (text.isEmpty() && !required) continue
+                if (UploadedFiles.isToken(text)) {
+                    if (UploadedFiles.file(uploadDirectory, text)?.isFile != true) {
+                        return showUrlError(R.string.url_error_upload_missing)
+                    }
+                    continue
+                }
                 when (UrlValidator.validate(text)) {
                     is UrlValidation.Valid -> Unit
                     UrlValidation.Empty -> return showUrlError(R.string.url_error_empty)
@@ -972,8 +993,73 @@ class MainActivity : Activity(), MpvController.Listener {
         urlError.visibility = View.GONE
         if (source != activeSource) resumeChannel = savedUrls.loadChannel(source)
         useSource(source)
-        startPlayback(urls[source])
+        startPlayback(resolveSource(urls[source]))
     }
+
+    /** An uploaded file is stored as a token; players and loaders need its path. */
+    private fun resolveSource(value: String): String =
+        UploadedFiles.file(uploadDirectory, value)?.path ?: value
+
+    // --- Upload from a browser ----------------------------------------------
+
+    /** The server runs only while this dialog is open. */
+    private fun showUploadScreen() {
+        if (destroyed || uploadDialog != null) return
+        hideKeyboard()
+        val address = lanAddress()
+        if (address == null) return showUrlError(R.string.upload_no_network)
+        val pin = "%06d".format(Locale.ROOT, SecureRandom().nextInt(1_000_000))
+        val page = resources.openRawResource(R.raw.upload).bufferedReader().use { it.readText() }
+        val server = UploadServer(uploadDirectory, pin, page) { source, kind, value ->
+            uiHandler.post { onSourceUploaded(source, kind, value) }
+        }
+        val port = try {
+            server.start(UPLOAD_PORT)
+        } catch (_: IOException) {
+            return showUrlError(R.string.upload_failed)
+        }
+        uploadServer = server
+        val instructions = getString(R.string.upload_instructions, "http://$address:$port", pin)
+        uploadDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.upload_title)
+            .setMessage(instructions)
+            .setPositiveButton(R.string.upload_done, null)
+            .setOnDismissListener { closeUploadScreen() }
+            .show()
+        uploadDialog?.setCanceledOnTouchOutside(false)
+    }
+
+    private fun closeUploadScreen() {
+        uploadServer?.stop()
+        uploadServer = null
+        val dialog = uploadDialog ?: return
+        uploadDialog = null
+        dialog.dismiss()
+    }
+
+    private fun onSourceUploaded(source: Int, kind: UploadedFiles.Kind, value: String) {
+        if (destroyed) return
+        val inputs = if (kind == UploadedFiles.Kind.PLAYLIST) urlInputs else epgInputs
+        inputs[source].setText(value)
+        savedUrls.save(
+            source,
+            urlInputs[source].text.toString().trim(),
+            epgInputs[source].text.toString().trim(),
+        )
+        val what = getString(
+            if (kind == UploadedFiles.Kind.PLAYLIST) R.string.upload_playlist else R.string.upload_guide,
+        )
+        Toast.makeText(this, getString(R.string.upload_received, source + 1, what), Toast.LENGTH_SHORT)
+            .show()
+    }
+
+    private fun lanAddress(): String? = runCatching {
+        NetworkInterface.getNetworkInterfaces().asSequence()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.asSequence() }
+            .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+            ?.hostAddress
+    }.getOrNull()
 
     private fun useSource(source: Int) {
         activeSource = source
@@ -988,7 +1074,7 @@ class MainActivity : Activity(), MpvController.Listener {
         val source = 1 - activeSource
         hideContextMenu()
         useSource(source)
-        startPlayback(savedUrls.load(source))
+        startPlayback(resolveSource(savedUrls.load(source)))
         resumeUrl = null
         resumeChannel = savedUrls.loadChannel(source)
     }
@@ -1743,7 +1829,7 @@ class MainActivity : Activity(), MpvController.Listener {
         groupLoadUrl = url
         val generation = groupGeneration
 
-        if (!isHttpUrl(url)) {
+        if (!isHttpUrl(url) && !url.startsWith(uploadDirectory.path)) {
             onGroupsUpdated()
             return
         }
@@ -1781,7 +1867,8 @@ class MainActivity : Activity(), MpvController.Listener {
     /** The source's own guide URL wins over the one named in its playlist. */
     private fun loadEpg() {
         val metadata = groupMetadata ?: return
-        val url = savedUrls.loadEpg(activeSource).ifBlank { metadata.epgUrl.orEmpty() }
+        val saved = savedUrls.loadEpg(activeSource)
+        val url = if (saved.isBlank()) metadata.epgUrl.orEmpty() else resolveSource(saved)
         if (url.isBlank() || metadata.entries.isEmpty()) return
         epgLoadedAt = SystemClock.elapsedRealtime()
         val loader = epgLoader ?: EpgLoader().also { epgLoader = it }
@@ -3061,6 +3148,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private companion object {
         const val SEEK_STEP_SECONDS = 10
+        const val UPLOAD_PORT = 8080
         const val EPG_REFRESH_MS = 6 * 60 * 60 * 1000L
         const val SEEK_MAX = 1000
         const val TRANSPORT_TICK_MS = 500L

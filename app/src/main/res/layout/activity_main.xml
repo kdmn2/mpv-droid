@@ -167,9 +167,19 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:nextFocusDown="@id/urlSettingsButton"
+                android:nextFocusDown="@id/uploadButton"
                 android:nextFocusUp="@id/epgInput2"
                 android:text="@string/url_open" />
+
+            <Button
+                android:id="@+id/uploadButton"
+                style="@style/Widget.MpvDroid.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:nextFocusDown="@id/urlSettingsButton"
+                android:nextFocusUp="@id/openButton2"
+                android:text="@string/upload_open" />
 
             <Button
                 android:id="@+id/urlSettingsButton"
@@ -181,7 +191,7 @@
                 android:drawableStart="@drawable/ic_settings"
                 android:drawablePadding="12dp"
                 android:nextFocusDown="@id/versionsScroll"
-                android:nextFocusUp="@id/openButton2"
+                android:nextFocusUp="@id/uploadButton"
                 android:text="@string/url_settings" />
 
             <TextView
