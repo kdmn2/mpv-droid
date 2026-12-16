@@ -118,4 +118,6 @@
     <string name="settings_reset_all">Reset all mpv settings</string>
     <string name="settings_reset_all_message">This clears the video, audio, subtitle, network and advanced options.</string>
     <string name="settings_reset_confirm">Reset</string>
+    <string name="reconnecting">Reconnecting… (%1$d of 3)</string>
+    <string name="menu_reload_playlist">Reload playlist</string>
 </resources>

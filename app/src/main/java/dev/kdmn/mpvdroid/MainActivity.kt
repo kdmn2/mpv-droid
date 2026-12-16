@@ -3,6 +3,8 @@ package dev.kdmn.mpvdroid
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.os.SystemClock
+import dev.kdmn.mpvdroid.core.ReconnectPolicy
 import dev.kdmn.mpvdroid.core.MpvOptionCatalog
 import dev.kdmn.mpvdroid.core.MpvOption
 import dev.kdmn.mpvdroid.core.MpvConf
@@ -193,6 +195,14 @@ class MainActivity : Activity(), MpvController.Listener {
 
     // Channel to return to once the saved source has loaded; consumed once.
     private var resumeChannel: Int? = null
+    private var resumeUrl: String? = null
+
+    // Only a channel that actually played is reconnected automatically.
+    private val reconnectPolicy = ReconnectPolicy()
+    private var lastLoadedIndex = -1
+    private val reconnect = Runnable { reconnectNow() }
+    private var reconnectPending = false
+    private var activityVisible = false
 
     private class MenuRow(
         private val label: String,
@@ -506,6 +516,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     override fun onStart() {
         super.onStart()
+        activityVisible = true
         if (pausedForLifecycle) {
             pausedForLifecycle = false
             // Resume only while the player surface is visible. The channel
@@ -527,6 +538,12 @@ class MainActivity : Activity(), MpvController.Listener {
         // They are restored with the correct focus and ticker on resume.
         stopTransportTicker()
         stopDiagnosticsTicker()
+        activityVisible = false
+        // Nothing may start playing off screen; offer Retry on return instead.
+        if (reconnectPending) {
+            cancelReconnect()
+            showPlayerFailure(R.string.playback_failed)
+        }
         cancelCenterPress()
         downDoubleTap.cancel()
         val player = controller
@@ -930,6 +947,9 @@ class MainActivity : Activity(), MpvController.Listener {
         channelRecall.clear()
         downDoubleTap.cancel()
         clearPendingPlaybackState()
+        cancelReconnect()
+        reconnectPolicy.reset()
+        lastLoadedIndex = -1
 
         showScreen(Screen.PLAYER)
         showPlayerLoading(R.string.loading_stream)
@@ -938,13 +958,81 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun retryCurrent() {
-        val url = currentUrl
-        if (url == null) {
+        if (currentUrl == null) {
             showScreen(Screen.URL)
             focusUrlInput()
             return
         }
+        reloadPlaylist()
+    }
+
+    /**
+     * Fetches the source again and returns to the same channel, matched by its
+     * URL first so that added or reordered entries do not move the selection.
+     */
+    private fun reloadPlaylist() {
+        val url = currentUrl ?: return
+        val channelUrl = playlistUrls.getOrNull(currentIndex) ?: resumeUrl
+        val channel = currentIndex.takeIf { it >= 0 } ?: resumeChannel
+        hideContextMenu()
         startPlayback(url)
+        resumeUrl = channelUrl
+        resumeChannel = channel
+    }
+
+    /**
+     * Moves to the remembered channel once the playlist is known. Returns true
+     * when that started a load. Either way the memory is consumed.
+     */
+    private fun resumeRememberedChannel(): Boolean {
+        val byUrl = resumeUrl?.let(playlistUrls::indexOf)?.takeIf { it >= 0 }
+        val target = byUrl ?: resumeChannel
+        resumeUrl = null
+        resumeChannel = null
+        if (target == null || target == currentIndex || target !in channels.indices) return false
+        if (controller?.selectChannel(target) != MpvController.SelectionResult.STARTED) return false
+        currentIndex = target
+        lastFocusedCanonical = target
+        return true
+    }
+
+    /** Schedules a reconnect for a dropped channel; false means give up. */
+    private fun scheduleReconnect(): Boolean {
+        if (!activityVisible || screen == Screen.URL ||
+            currentIndex < 0 || currentIndex != lastLoadedIndex
+        ) {
+            return false
+        }
+        val delay = reconnectPolicy.nextDelayMs(SystemClock.elapsedRealtime()) ?: return false
+        clearPendingPlaybackState()
+        playerOverlay.visibility = View.GONE
+        channelSpinner.visibility = View.VISIBLE
+        channelBanner.text = getString(R.string.reconnecting, reconnectPolicy.attempt)
+        channelBanner.visibility = View.VISIBLE
+        uiHandler.removeCallbacks(bannerHider)
+        uiHandler.removeCallbacks(reconnect)
+        uiHandler.postDelayed(reconnect, delay)
+        reconnectPending = true
+        requestTopmostFocus()
+        return true
+    }
+
+    private fun reconnectNow() {
+        reconnectPending = false
+        if (destroyed || screen == Screen.URL) return
+        when (controller?.selectChannel(currentIndex)) {
+            MpvController.SelectionResult.STARTED -> Unit
+            MpvController.SelectionResult.ALREADY_CURRENT -> {
+                channelSpinner.visibility = View.GONE
+                channelBanner.visibility = View.GONE
+            }
+            else -> showPlayerFailure(R.string.playback_failed)
+        }
+    }
+
+    private fun cancelReconnect() {
+        reconnectPending = false
+        uiHandler.removeCallbacks(reconnect)
     }
 
     private fun editUrl() {
@@ -965,6 +1053,7 @@ class MainActivity : Activity(), MpvController.Listener {
         // A manual main-channel choice contradicts any in-flight swap. Abort
         // it before the main playlist position changes under the transaction.
         streamSwap.cancel()
+        cancelReconnect()
         when (player.selectChannel(canonicalIndex)) {
             MpvController.SelectionResult.UNAVAILABLE -> {
                 showScreen(Screen.LIST)
@@ -1248,6 +1337,7 @@ class MainActivity : Activity(), MpvController.Listener {
         // never pauses playback. The URL screen also pauses the second stream
         // and cancels any pending secondary chooser.
         if (target == Screen.URL) {
+            cancelReconnect()
             controller?.pause()
             secondStream.pause()
             secondaryBrowserMode = false
@@ -1408,7 +1498,11 @@ class MainActivity : Activity(), MpvController.Listener {
         val player = controller ?: return
         val snapshot = player.readPlaylist()
         channels = snapshot.labels
-        currentIndex = snapshot.currentIndex
+        // A stopped (failed) playlist reports no position; keep the channel we
+        // were on so it can be reconnected.
+        currentIndex = snapshot.currentIndex.takeIf { it >= 0 }
+            ?: currentIndex.takeIf { it in channels.indices }
+            ?: -1
         // A playlist replacement can invalidate old canonical positions.
         channelRecall.retainValid { entry -> entry.canonicalIndex in channels.indices }
         // Raw URLs stay in memory for metadata matching only. They are never
@@ -1645,6 +1739,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     /** A channel change keeps the picture: a spinner and the channel name. */
     private fun showChannelSwitching() {
+        cancelReconnect()
         clearPendingPlaybackState()
         hidePlayerControls()
         playerOverlay.visibility = View.GONE
@@ -1966,6 +2061,7 @@ class MainActivity : Activity(), MpvController.Listener {
                 ) { openChannelsFromPlayer() },
             )
         }
+        rows.add(MenuRow(getString(R.string.menu_reload_playlist)) { reloadPlaylist() })
         if (ContextMenuFeature.SECOND_STREAM in visible) {
             rows.add(
                 MenuRow(getString(R.string.menu_second_stream)) {
@@ -2733,17 +2829,12 @@ class MainActivity : Activity(), MpvController.Listener {
         }
         // Return to the channel used last time before recording anything, so
         // the first playlist entry never enters the recall history.
-        val resume = resumeChannel
-        resumeChannel = null
-        if (resume != null && resume != currentIndex && resume in channels.indices &&
-            controller?.selectChannel(resume) == MpvController.SelectionResult.STARTED
-        ) {
-            currentIndex = resume
-            lastFocusedCanonical = resume
-            return
-        }
+        if (resumeRememberedChannel()) return
         streamLoaded = true
         savedUrls.saveChannel(currentIndex)
+        lastLoadedIndex = currentIndex
+        reconnectPolicy.onLoaded(SystemClock.elapsedRealtime())
+        channelBanner.visibility = View.GONE
         // Only a real file-loaded success is recorded. An attempted channel
         // selection or a failed load never displaces the last good pair.
         recordSuccessfulChannel()
@@ -2772,6 +2863,11 @@ class MainActivity : Activity(), MpvController.Listener {
             -> R.string.source_failed
             else -> R.string.playback_failed
         }
+        // A broken first entry must not keep a reload from the wanted channel.
+        if (resumeUrl != null || resumeChannel != null) {
+            refreshChannels()
+            if (resumeRememberedChannel()) return
+        }
         handlePlayerFailure(message)
     }
 
@@ -2791,6 +2887,7 @@ class MainActivity : Activity(), MpvController.Listener {
         // one was already in flight, is left to report its own result; only
         // the transaction is abandoned.
         streamSwap.cancel()
+        if (scheduleReconnect()) return
         if (screen == Screen.PLAYER) {
             showPlayerFailure(messageRes)
             return
@@ -2808,6 +2905,11 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun handlePlayerEnded() {
         // An ended main stream invalidates any pending swap as well.
         streamSwap.cancel()
+        // A live stream that "ends" has dropped; a seekable one really finished.
+        if (controller?.readPlaybackStatus()?.seekable != true && scheduleReconnect()) {
+            streamLoaded = false
+            return
+        }
         if (screen == Screen.PLAYER) {
             showPlayerEnded()
             return
