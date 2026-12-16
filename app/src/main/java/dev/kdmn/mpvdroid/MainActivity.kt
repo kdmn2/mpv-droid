@@ -273,6 +273,8 @@ class MainActivity : Activity(), MpvController.Listener {
     )
 
     private var menuLevel = MenuLevel.MAIN
+    /** A list opened by a bar button closes straight back to the video. */
+    private var menuOpenedFromBar = false
     private var menuTracks: Map<TrackKind, List<TrackInfo>> = emptyMap()
     private var menuSelections: Map<TrackKind, String?> = emptyMap()
 
@@ -609,9 +611,9 @@ class MainActivity : Activity(), MpvController.Listener {
         if (screen == Screen.PLAYER) {
             if (contextOverlay.visibility == View.VISIBLE) {
                 when (menuLevel) {
-                    MenuLevel.CATEGORY,
-                    MenuLevel.SECOND_STREAM,
-                    -> showMenuMain()
+                    MenuLevel.CATEGORY ->
+                        if (menuOpenedFromBar) dismissTrackMenu() else showMenuMain()
+                    MenuLevel.SECOND_STREAM -> showMenuMain()
                     MenuLevel.MAIN -> dismissTrackMenu()
                 }
                 return
@@ -1940,6 +1942,7 @@ class MainActivity : Activity(), MpvController.Listener {
         if (settingsOverlay.visibility == View.VISIBLE) return
         if (diagnosticsOverlay.visibility == View.VISIBLE) return
         refreshMenuTracks()
+        menuOpenedFromBar = false
         menuLevel = MenuLevel.MAIN
         contextOverlay.visibility = View.VISIBLE
         showMenuMain()
@@ -1949,7 +1952,9 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun showTrackCategory(kind: TrackKind) {
         hideTransport()
         showTrackMenu()
-        if (contextOverlay.visibility == View.VISIBLE) showMenuCategory(kind)
+        if (contextOverlay.visibility != View.VISIBLE) return
+        menuOpenedFromBar = true
+        showMenuCategory(kind)
     }
 
     private fun hideContextMenu() {
@@ -2164,7 +2169,7 @@ class MainActivity : Activity(), MpvController.Listener {
         if (controller?.selectTrack(kind, choice.propertyValue) == true) {
             menuSelections = menuSelections + (kind to choice.propertyValue)
         }
-        showMenuMain()
+        if (menuOpenedFromBar) dismissTrackMenu() else showMenuMain()
     }
 
     private fun populateMenu(rows: List<MenuRow>, selection: Int) {
