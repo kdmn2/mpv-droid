@@ -22,8 +22,11 @@ class ChannelBrowserAdapter(
 
     private var rows: ChannelBrowserRows = ChannelBrowserRows.EMPTY
 
-    fun submit(rows: ChannelBrowserRows) {
+    private var nowPlaying = -1
+
+    fun submit(rows: ChannelBrowserRows, nowPlaying: Int) {
         this.rows = rows
+        this.nowPlaying = nowPlaying
         notifyDataSetChanged()
     }
 
@@ -57,7 +60,15 @@ class ChannelBrowserAdapter(
                 view.text = row.group ?: context.getString(R.string.groups_ungrouped)
             }
             is ChannelBrowserRow.Channel -> {
-                view.text = row.label
+                val playing = row.canonicalIndex == nowPlaying
+                view.text = if (playing) {
+                    context.getString(R.string.channels_now_playing, row.label)
+                } else {
+                    row.label
+                }
+                view.setTextColor(
+                    context.getColor(if (playing) R.color.accent else R.color.text),
+                )
             }
             null -> view.text = ""
         }

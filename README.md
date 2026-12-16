@@ -346,7 +346,7 @@ build. They have not been exercised on a device.
 | `compileSdk` / `targetSdk` | **37** | Both are 37 in `app/build.gradle.kts` |
 | `buildToolsVersion` | 37.0.0 | Pinned in the current build file |
 | Android Gradle Plugin | 9.5.3 | Release notes checked 2026-12-01 |
-| Gradle | 9.9.3 | Current release, wrapper checksum pinned |
+| Gradle | 9.9.4 | Current release, wrapper checksum pinned |
 | JDK | 21 | Above AGP 9.5's documented minimum/default of 17; build passed |
 | libmpv | `dev.jdtech.mpv:libmpv:1.1.0` | AAR; bundled mpv 0.42.0 |
 | APK ABI splits | `arm64-v8a`, `armeabi-v7a`, `x86_64` | One APK per ABI, no universal APK |
@@ -515,7 +515,7 @@ Choose one path:
 | `adb`-connected TV/box | the actual behavior of that device | only that device class |
 
 Host checks use the user-local toolchain in [docs/BUILD.md](docs/BUILD.md)
-(JDK 21, `compileSdk`/`targetSdk` 37, build-tools 37.0.0, Gradle 9.9.3 wrapper):
+(JDK 21, `compileSdk`/`targetSdk` 37, build-tools 37.0.0, Gradle 9.9.4 wrapper):
 
 ```bash
 # If this machine's helper exists; otherwise export JAVA_HOME and ANDROID_HOME
@@ -523,7 +523,7 @@ Host checks use the user-local toolchain in [docs/BUILD.md](docs/BUILD.md)
 source "$HOME/.local/opt/android-toolchain/env.sh"
 
 "$JAVA_HOME/bin/java" -version          # expect JDK 21
-./gradlew --version                     # expect the 9.9.3 wrapper
+./gradlew --version                     # expect the 9.9.4 wrapper
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
 
 python3 scripts/test_fixture_server.py  # 11 fixture tests

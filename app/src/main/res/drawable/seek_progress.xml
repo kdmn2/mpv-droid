@@ -4,7 +4,7 @@
         <shape android:shape="rectangle">
             <corners android:radius="4dp" />
             <solid android:color="#33FFFFFF" />
-            <size android:height="8dp" />
+            <size android:height="4dp" />
         </shape>
     </item>
     <item android:id="@android:id/secondaryProgress">
@@ -12,7 +12,7 @@
             <shape android:shape="rectangle">
                 <corners android:radius="4dp" />
                 <solid android:color="#667CC7FF" />
-                <size android:height="8dp" />
+                <size android:height="4dp" />
             </shape>
         </clip>
     </item>
@@ -25,7 +25,7 @@
                     android:endColor="#FF4EA3FF"
                     android:startColor="#FF9AD8FF"
                     android:type="linear" />
-                <size android:height="8dp" />
+                <size android:height="4dp" />
             </shape>
         </clip>
     </item>

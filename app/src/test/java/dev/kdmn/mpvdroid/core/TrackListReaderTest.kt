@@ -46,7 +46,7 @@ class TrackListReaderTest {
         assertEquals(
             listOf(
                 TrackInfo(1, TrackKind.VIDEO, "Main", selected = true),
-                TrackInfo(2, TrackKind.AUDIO, "Audio 2 (eng, aac)", selected = false),
+                TrackInfo(2, TrackKind.AUDIO, "English · AAC", selected = false),
                 TrackInfo(3, TrackKind.SUBTITLE, "English", selected = false),
             ),
             tracks,
@@ -195,8 +195,8 @@ class TrackListReaderTest {
             ),
         )
 
-        assertEquals("Audio 1 (eng, aac)", tracks[0].label)
-        assertEquals("Audio 2 (en US, hevc)", tracks[1].label)
+        assertEquals("English · AAC", tracks[0].label)
+        assertEquals("en US · HEVC", tracks[1].label)
         assertEquals("Audio 3", tracks[2].label)
         assertEquals("Audio 4", tracks[3].label)
         for (track in tracks.drop(2)) {

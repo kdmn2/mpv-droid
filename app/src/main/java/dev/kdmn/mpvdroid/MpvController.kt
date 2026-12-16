@@ -9,6 +9,7 @@ import dev.kdmn.mpvdroid.core.CompactPlaybackStats
 import dev.kdmn.mpvdroid.core.CompactPlaybackStatsReader
 import dev.kdmn.mpvdroid.core.ComponentVersion
 import dev.kdmn.mpvdroid.core.ComponentVersions
+import dev.kdmn.mpvdroid.core.MpvConf
 import dev.kdmn.mpvdroid.core.DiagnosticPropertySource
 import dev.kdmn.mpvdroid.core.PlaybackDiagnostics
 import dev.kdmn.mpvdroid.core.PlaybackDiagnosticsReader
@@ -134,6 +135,19 @@ class MpvController(
             library.setOptionString("ao", profile.audioOutput)
             profile.audioTrack?.let { library.setOptionString("aid", it) }
             library.setOptionString("audio-set-media-role", profile.audioSetMediaRole)
+            // Tuning is best-effort: an option this mpv build rejects must not
+            // stop playback from starting.
+            profile.tuning.forEach { (name, value) ->
+                runCatching { library.setOptionString(name, value) }
+            }
+
+            // The user's own choices override the defaults above. They apply to
+            // the main player only; the inset keeps its fixed light profile.
+            if (role == PlayerRole.MAIN) {
+                MpvOptionsStore(appContext).options().forEach { (name, value) ->
+                    runCatching { library.setOptionString(name, value) }
+                }
+            }
 
             // The surface is only attached while the player screen is visible.
             library.setOptionString("force-window", "no")
@@ -490,6 +504,33 @@ class MpvController(
      * Does nothing if mpv is not started; a property write that fails is
      * ignored so one unsupported property cannot abort the others.
      */
+    /** True when this mpv build has an option called [name]. */
+    fun hasOption(name: String): Boolean {
+        val library = mpv
+        if (!started || released || library == null) return true
+        return runCatching { library.getPropertyString("option-info/$name/name") }
+            .getOrNull() != null
+    }
+
+    /**
+     * Changes one user option on the running player. A null [value] restores
+     * the app's default, or mpv's own when the app sets none. `profile` cannot
+     * be undone at runtime and takes full effect on the next start.
+     */
+    fun applyUserOption(name: String, value: String?) {
+        val library = mpv
+        if (!started || released || library == null || !MpvConf.isAllowed(name)) return
+        runCatching {
+            val profile = PlayerProfile.options(role)
+            val target = value
+                ?: profile.tuning[name]
+                ?: profile.hwdec.takeIf { name == "hwdec" }
+                ?: library.getPropertyString("option-info/$name/default-value")
+                ?: return
+            library.setPropertyString(name, target)
+        }
+    }
+
     fun applyPictureSettings(settings: PictureSettings) {
         val library = mpv
         if (!started || released || library == null) return

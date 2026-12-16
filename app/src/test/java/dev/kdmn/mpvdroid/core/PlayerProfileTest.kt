@@ -35,6 +35,18 @@ class PlayerProfileTest {
     }
 
     @Test
+    fun secondaryCacheIsSmallerThanMainAndBothRenderLight() {
+        val main = PlayerProfile.options(PlayerRole.MAIN).tuning
+        val second = PlayerProfile.options(PlayerRole.SECONDARY).tuning
+
+        assertEquals("64MiB", main["demuxer-max-bytes"])
+        assertEquals("16MiB", second["demuxer-max-bytes"])
+        assertEquals("bilinear", second["scale"])
+        assertEquals("no", second["deband"])
+        assertEquals("bilinear", main["scale"])
+    }
+
+    @Test
     fun rolesAreStableAndDistinct() {
         assertEquals(listOf(PlayerRole.MAIN, PlayerRole.SECONDARY), PlayerRole.entries)
     }

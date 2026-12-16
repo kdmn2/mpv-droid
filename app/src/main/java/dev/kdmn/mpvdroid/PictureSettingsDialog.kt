@@ -4,7 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 
 /**
- * Small native single-choice dialog used by the Picture settings rows.
+ * Small native single-choice dialog used by the picture and mpv option rows.
  *
  * A dialog is used instead of a grid of mutually exclusive checkboxes: DPAD
  * focus moves through one list, exactly one option is checked, and the choice
@@ -13,14 +13,14 @@ import android.app.AlertDialog
 object PictureSettingsDialog {
     fun showChoice(
         activity: Activity,
-        titleRes: Int,
+        title: CharSequence,
         labels: List<String>,
         checkedIndex: Int,
         onChoose: (Int) -> Unit,
     ) {
         var chosen: Int? = null
         val dialog = AlertDialog.Builder(activity)
-            .setTitle(titleRes)
+            .setTitle(title)
             .setSingleChoiceItems(
                 labels.toTypedArray(),
                 checkedIndex.coerceIn(0, maxOf(labels.lastIndex, 0)),

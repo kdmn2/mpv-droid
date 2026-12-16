@@ -11,7 +11,7 @@
 | Component | Configured value | Source checked |
 |---|---|---|
 | Android Gradle Plugin | 9.5.3 | Android Gradle plugin 9.5 release notes (2026-12-01): API 37 max, Gradle 9.6.0 minimum/default, JDK 17 minimum/default |
-| Gradle | 9.9.3 | `services.gradle.org/versions/all` lists 9.9.3 as current; wrapper SHA-256 `4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b` |
+| Gradle | 9.9.4 | Current release; wrapper SHA-256 pinned in `gradle/wrapper/gradle-wrapper.properties` |
 | JDK | 21 | Used by the local toolchain; above AGP 9.5's documented minimum/default of 17. Build compatibility is not yet reported |
 | `minSdk` | 26 | libmpv 1.1.0 release notes |
 | `compileSdk` / `targetSdk` | **37** | Current `app/build.gradle.kts`; supported by AGP 9.5 |
@@ -98,7 +98,7 @@ the owner; the build cannot be made reproducible by silently accepting terms.
 ### 4. Gradle wrapper
 
 The repository includes the Gradle wrapper. The wrapper properties pin Gradle
-9.9.3 and a SHA-256 checksum. Verify the wrapper reports the expected version:
+9.9.4 and a SHA-256 checksum. Verify the wrapper reports the expected version:
 
 ```bash
 ./gradlew --version

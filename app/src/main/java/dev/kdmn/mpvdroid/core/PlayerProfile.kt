@@ -23,6 +23,38 @@ data class PlayerOptions(
     val audioSetMediaRole: String,
     val hwdec: String,
     val hwdecSoftwareFallback: String?,
+    /** Extra mpv options (cache caps, lighter rendering), written before init. */
+    val tuning: Map<String, String> = emptyMap(),
+)
+
+/**
+ * Cheap rendering for both players: with two streams on a small TV GPU, mpv's
+ * default scalers, dithering and linear-light passes cost frames.
+ */
+private val LIGHT_RENDERING = mapOf(
+    "scale" to "bilinear",
+    "cscale" to "bilinear",
+    "dscale" to "bilinear",
+    "dither-depth" to "no",
+    "correct-downscaling" to "no",
+    "linear-downscaling" to "no",
+    "sigmoid-upscaling" to "no",
+    "hdr-compute-peak" to "no",
+    "deband" to "no",
+)
+
+/**
+ * Demuxer cache caps. mpv's default is 150 MiB forward per instance; two
+ * instances on a small TV device should not each reserve that much.
+ */
+private val MAIN_TUNING = LIGHT_RENDERING + mapOf(
+    "demuxer-max-bytes" to "64MiB",
+    "demuxer-max-back-bytes" to "16MiB",
+)
+
+private val SECONDARY_TUNING = LIGHT_RENDERING + mapOf(
+    "demuxer-max-bytes" to "16MiB",
+    "demuxer-max-back-bytes" to "4MiB",
 )
 
 /** Typed role profiles; [PlayerRole.MAIN] is the default for every player. */
@@ -34,6 +66,7 @@ object PlayerProfile {
             audioSetMediaRole = "yes",
             hwdec = "mediacodec,mediacodec-copy",
             hwdecSoftwareFallback = null,
+            tuning = MAIN_TUNING,
         )
         PlayerRole.SECONDARY -> PlayerOptions(
             // Audio is disabled before init so the second stream never takes
@@ -45,6 +78,7 @@ object PlayerProfile {
             // secondary player fails visibly instead of silently burning CPU.
             hwdec = "mediacodec",
             hwdecSoftwareFallback = "no",
+            tuning = SECONDARY_TUNING,
         )
     }
 }

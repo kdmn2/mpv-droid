@@ -1,5 +1,7 @@
 package dev.kdmn.mpvdroid.core
 
+import java.util.Locale
+
 /**
  * Pure playback-control models shared by the player UI.
  *
@@ -109,12 +111,18 @@ object TrackListReader {
         codec: String?,
     ): String {
         if (title != null) return title
-        val details = listOfNotNull(language, codec).joinToString(", ")
-        return if (details.isEmpty()) {
-            "${kind.displayName} $id"
-        } else {
-            "${kind.displayName} $id ($details)"
-        }
+        val name = languageName(language) ?: "${kind.displayName} $id"
+        return listOfNotNull(name, codec?.uppercase(Locale.ROOT)).joinToString(" · ")
+    }
+
+    /** "eng" or "en" becomes "English"; unknown tags are shown as they are. */
+    private fun languageName(tag: String?): String? {
+        if (tag == null || tag.equals("und", ignoreCase = true)) return null
+        val code = tag.lowercase(Locale.ROOT)
+        val locale = Locale.getISOLanguages()
+            .map { Locale(it) }
+            .firstOrNull { it.language == Locale(code).language || it.isO3Language == code }
+        return locale?.getDisplayLanguage(Locale.ENGLISH) ?: tag
     }
 
     /**

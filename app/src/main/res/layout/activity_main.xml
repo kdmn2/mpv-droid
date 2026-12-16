@@ -258,16 +258,6 @@
                             android:text="" />
                     </LinearLayout>
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:ellipsize="end"
-                        android:maxLines="2"
-                        android:text="@string/channels_subtitle"
-                        android:textColor="@color/text_dim"
-                        android:textSize="15sp" />
-
                     <ListView
                         android:id="@+id/channelList"
                         android:layout_width="match_parent"
@@ -300,215 +290,313 @@
                         android:textColor="@color/text_dim"
                         android:textSize="18sp"
                         android:visibility="gone" />
-
-                    <TextView
-                        android:id="@+id/listHint"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="@string/channels_browser_hint"
-                        android:textColor="@color/text_dim"
-                        android:textSize="13sp" />
                 </LinearLayout>
             </LinearLayout>
         </FrameLayout>
 
-        <!-- Bottom transport, opened with Up and closed with Down/Back. -->
+        <!-- Bottom control bar, opened with Up; hides itself while playing. -->
         <LinearLayout
             android:id="@+id/transportOverlay"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
-            android:layout_marginStart="@dimen/screen_horizontal_padding"
-            android:layout_marginEnd="@dimen/screen_horizontal_padding"
-            android:layout_marginBottom="32dp"
             android:background="@drawable/osc_background"
+            android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="vertical"
-            android:padding="20dp"
+            android:paddingStart="40dp"
+            android:paddingTop="56dp"
+            android:paddingEnd="40dp"
+            android:paddingBottom="20dp"
             android:visibility="gone">
-
-            <TextView
-                android:id="@+id/transportTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/transport_title_default"
-                android:textColor="@color/text"
-                android:textSize="19sp"
-                android:textStyle="bold" />
-
-            <!-- Compact live stats. Refreshed only by the OSC ticker. -->
-            <TextView
-                android:id="@+id/transportStats"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:ellipsize="end"
-                android:lineSpacingExtra="2dp"
-                android:maxLines="2"
-                android:textColor="@color/text_dim"
-                android:textSize="15sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/transportPosition"
-                    android:layout_width="72dp"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:text="@string/time_unknown"
-                    android:textColor="@color/text"
-                    android:textSize="16sp" />
-
-                <SeekBar
-                    android:id="@+id/transportProgress"
+                    android:id="@+id/transportTitle"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="12dp"
-                    android:layout_marginEnd="12dp"
+                    android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:background="@drawable/seek_focus_background"
-                    android:contentDescription="@string/transport_seek_label"
-                    android:focusable="true"
-                    android:focusableInTouchMode="true"
-                    android:max="1000"
-                    android:nextFocusDown="@id/playPauseButton"
-                    android:paddingStart="8dp"
-                    android:paddingTop="8dp"
-                    android:paddingEnd="8dp"
-                    android:paddingBottom="8dp"
-                    android:progress="0"
-                    android:progressDrawable="@drawable/seek_progress"
-                    android:splitTrack="false"
-                    android:thumb="@drawable/seek_thumb" />
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/transport_title_default"
+                    android:textColor="@color/text"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/transportDuration"
-                    android:layout_width="72dp"
+                    android:id="@+id/transportStats"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:gravity="end"
-                    android:text="@string/time_unknown"
                     android:textColor="@color/text_dim"
-                    android:textSize="16sp" />
+                    android:textSize="14sp" />
             </LinearLayout>
 
-            <LinearLayout
+            <SeekBar
+                android:id="@+id/transportProgress"
+                android:layout_width="match_parent"
+                android:layout_height="28dp"
+                android:layout_marginTop="4dp"
+                android:background="@null"
+                android:contentDescription="@string/transport_seek_label"
+                android:max="1000"
+                android:maxHeight="4dp"
+                android:minHeight="4dp"
+                android:nextFocusDown="@id/playPauseButton"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:progress="0"
+                android:progressDrawable="@drawable/seek_progress"
+                android:splitTrack="false"
+                android:thumb="@drawable/seek_thumb" />
+
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:clipChildren="false"
-                android:clipToPadding="false"
-                android:gravity="center"
-                android:orientation="horizontal">
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp">
 
-                <Button
-                    android:id="@+id/playPauseButton"
-                    style="@style/Widget.MpvDroid.TransportButton"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:layout_marginEnd="6dp"
-                    android:contentDescription="@string/transport_pause_description"
-                    android:drawableTop="@drawable/ic_pause"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:nextFocusLeft="@id/settingsButton"
-                    android:nextFocusUp="@id/transportProgress"
-                    android:text="" />
+                <TextView
+                    android:id="@+id/transportPosition"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/text"
+                    android:textSize="14sp"
+                    android:fontFamily="monospace"
+                    android:text="@string/time_unknown" />
+                <TextView
+                    android:id="@+id/transportDuration"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/text"
+                    android:textSize="14sp"
+                    android:layout_gravity="end"
+                    android:fontFamily="monospace"
+                    android:text="@string/time_unknown" />
+            </FrameLayout>
 
-                <Button
-                    android:id="@+id/rewindButton"
-                    style="@style/Widget.MpvDroid.TransportButton"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:layout_marginEnd="6dp"
-                    android:contentDescription="@string/transport_rewind_description"
-                    android:drawableTop="@drawable/ic_rewind"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:nextFocusUp="@id/transportProgress"
-                    android:text="" />
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:clipChildren="false">
 
-                <Button
-                    android:id="@+id/forwardButton"
-                    style="@style/Widget.MpvDroid.TransportButton"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:layout_marginEnd="6dp"
-                    android:contentDescription="@string/transport_forward_description"
-                    android:drawableTop="@drawable/ic_forward"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:nextFocusUp="@id/transportProgress"
-                    android:text="" />
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="start|center_vertical"
+                    android:clipChildren="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                <Button
-                    android:id="@+id/tracksButton"
-                    style="@style/Widget.MpvDroid.TransportButton"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:layout_marginEnd="6dp"
-                    android:contentDescription="@string/transport_tracks_description"
-                    android:drawableTop="@drawable/ic_tracks"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:nextFocusUp="@id/transportProgress"
-                    android:text="" />
+                    <Button
+                        android:id="@+id/audioButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_audio_description"
+                        android:drawableTop="@drawable/ic_audio"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="8dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:nextFocusLeft="@id/settingsButton"
+                        android:text="" />
 
-                <Button
-                    android:id="@+id/channelsButton"
-                    style="@style/Widget.MpvDroid.TransportButton"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:layout_marginEnd="6dp"
-                    android:contentDescription="@string/transport_channels_description"
-                    android:drawableTop="@drawable/ic_channels"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:nextFocusUp="@id/transportProgress"
-                    android:text="" />
+                    <Button
+                        android:id="@+id/subtitleButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_subtitles_description"
+                        android:drawableTop="@drawable/ic_tracks"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="8dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:text="" />
 
-                <Button
-                    android:id="@+id/settingsButton"
-                    style="@style/Widget.MpvDroid.TransportButton"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:contentDescription="@string/transport_settings_description"
-                    android:drawableTop="@drawable/ic_settings"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:nextFocusRight="@id/playPauseButton"
-                    android:nextFocusUp="@id/transportProgress"
-                    android:text="" />
-            </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:clipChildren="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/previousButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_previous_description"
+                        android:drawableTop="@drawable/ic_previous"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="8dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:text="" />
+
+                    <Button
+                        android:id="@+id/rewindButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_rewind_description"
+                        android:drawableTop="@drawable/ic_rewind"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="8dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:text="" />
+
+                    <Button
+                        android:id="@+id/playPauseButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="60dp"
+                        android:layout_height="60dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_pause_description"
+                        android:drawableTop="@drawable/ic_pause"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="16dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:text="" />
+
+                    <Button
+                        android:id="@+id/forwardButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_forward_description"
+                        android:drawableTop="@drawable/ic_forward"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="8dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:text="" />
+
+                    <Button
+                        android:id="@+id/nextButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_next_description"
+                        android:drawableTop="@drawable/ic_next"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="8dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:text="" />
+
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="end|center_vertical"
+                    android:clipChildren="false"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/channelsButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_channels_description"
+                        android:drawableTop="@drawable/ic_channels"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="8dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:text="" />
+
+                    <Button
+                        android:id="@+id/settingsButton"
+                        style="@style/Widget.MpvDroid.TransportButton"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:contentDescription="@string/transport_settings_description"
+                        android:drawableTop="@drawable/ic_settings"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="8dp"
+                        android:nextFocusUp="@id/transportProgress"
+                        android:nextFocusRight="@id/audioButton"
+                        android:text="" />
+
+                </LinearLayout>
+
+            </FrameLayout>
         </LinearLayout>
 
-        <!-- Audio/video/subtitle/channel context menu. -->
+        <TextView
+            android:id="@+id/channelBanner"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="24dp"
+            android:background="@drawable/overlay_panel_background"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:maxWidth="420dp"
+            android:paddingStart="20dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="10dp"
+            android:textColor="@color/text"
+            android:textSize="20sp"
+            android:visibility="gone" />
+
+        <ProgressBar
+            android:id="@+id/channelSpinner"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center"
+            android:indeterminateTint="@color/accent"
+            android:visibility="gone" />
+
+        <!-- Audio/video/subtitle/channel menu: a side panel over the video. -->
         <FrameLayout
             android:id="@+id/contextOverlay"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/scrim"
             android:clickable="true"
             android:visibility="gone">
 
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="360dp"
                 android:layout_height="match_parent"
-                android:layout_marginStart="@dimen/screen_horizontal_padding"
-                android:layout_marginTop="48dp"
-                android:layout_marginEnd="@dimen/screen_horizontal_padding"
-                android:layout_marginBottom="48dp"
-                android:background="@drawable/panel_background"
+                android:layout_gravity="end"
+                android:layout_margin="16dp"
+                android:background="@drawable/overlay_panel_background"
                 android:orientation="vertical"
-                android:padding="24dp">
+                android:padding="16dp">
 
                 <TextView
                     android:id="@+id/contextTitle"
@@ -516,33 +604,21 @@
                     android:layout_height="wrap_content"
                     android:text="@string/menu_title"
                     android:textColor="@color/text"
-                    android:textSize="26sp"
+                    android:textSize="20sp"
                     android:textStyle="bold" />
 
                 <ListView
                     android:id="@+id/contextList"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_marginTop="16dp"
+                    android:layout_marginTop="10dp"
                     android:layout_weight="1"
                     android:choiceMode="singleChoice"
                     android:clipToPadding="false"
                     android:divider="@android:color/transparent"
-                    android:dividerHeight="6dp"
+                    android:dividerHeight="2dp"
                     android:drawSelectorOnTop="false"
-                    android:focusable="true"
-                    android:focusableInTouchMode="true"
-                    android:listSelector="@drawable/focus_background"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="@string/menu_hint"
-                    android:textColor="@color/text_dim"
-                    android:textSize="14sp" />
+                    android:listSelector="@drawable/focus_background" />
             </LinearLayout>
         </FrameLayout>
 
@@ -621,37 +697,28 @@
         android:visibility="gone">
 
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="480dp"
             android:layout_height="match_parent"
-            android:layout_marginStart="@dimen/screen_horizontal_padding"
-            android:layout_marginTop="48dp"
-            android:layout_marginEnd="@dimen/screen_horizontal_padding"
-            android:layout_marginBottom="48dp"
+            android:layout_gravity="end"
+            android:layout_margin="16dp"
             android:background="@drawable/panel_background"
             android:orientation="vertical"
-            android:padding="28dp">
+            android:padding="16dp">
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:id="@+id/settingsTitle"
                 android:text="@string/settings_title"
                 android:textColor="@color/text"
-                android:textSize="28sp"
+                android:textSize="20sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/settings_subtitle"
-                android:textColor="@color/text_dim"
-                android:textSize="16sp" />
 
             <ScrollView
                 android:id="@+id/settingsScroll"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="8dp"
                 android:layout_weight="1"
                 android:clipToPadding="false"
                 android:scrollbars="vertical">
@@ -666,14 +733,6 @@
                     android:paddingTop="2dp"
                     android:paddingBottom="2dp" />
             </ScrollView>
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="@string/settings_hint"
-                android:textColor="@color/text_dim"
-                android:textSize="14sp" />
         </LinearLayout>
     </FrameLayout>
 
@@ -722,14 +781,6 @@
                     android:textSize="24sp"
                     android:textStyle="bold" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/diagnostics_subtitle"
-                    android:textColor="@color/text_dim"
-                    android:textSize="14sp" />
-
                 <ScrollView
                     android:id="@+id/diagnosticsScroll"
                     android:layout_width="match_parent"
@@ -766,14 +817,6 @@
                             android:orientation="vertical" />
                     </LinearLayout>
                 </ScrollView>
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="@string/diagnostics_hint"
-                    android:textColor="@color/text_dim"
-                    android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
