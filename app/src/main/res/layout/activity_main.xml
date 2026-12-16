@@ -198,7 +198,7 @@
             android:focusableInTouchMode="true" />
 
         <!-- Right-side channel browser. Video remains visible on the left. -->
-        <FrameLayout
+        <dev.kdmn.mpvdroid.FocusTrapLayout
             android:id="@+id/browserOverlay"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -292,7 +292,7 @@
                         android:visibility="gone" />
                 </LinearLayout>
             </LinearLayout>
-        </FrameLayout>
+        </dev.kdmn.mpvdroid.FocusTrapLayout>
 
         <!-- Bottom control bar, opened with Up; hides itself while playing. -->
         <LinearLayout
@@ -582,7 +582,7 @@
             android:visibility="gone" />
 
         <!-- Audio/video/subtitle/channel menu: a side panel over the video. -->
-        <FrameLayout
+        <dev.kdmn.mpvdroid.FocusTrapLayout
             android:id="@+id/contextOverlay"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -620,7 +620,7 @@
                     android:drawSelectorOnTop="false"
                     android:listSelector="@drawable/focus_background" />
             </LinearLayout>
-        </FrameLayout>
+        </dev.kdmn.mpvdroid.FocusTrapLayout>
 
         <FrameLayout
             android:id="@+id/playerOverlay"
@@ -687,7 +687,7 @@
 
     <!-- Playback menu settings. Root level so it is also reachable from the
          URL screen, before any stream is opened. -->
-    <FrameLayout
+    <dev.kdmn.mpvdroid.FocusTrapLayout
         android:id="@+id/settingsOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -734,11 +734,11 @@
                     android:paddingBottom="2dp" />
             </ScrollView>
         </LinearLayout>
-    </FrameLayout>
+    </dev.kdmn.mpvdroid.FocusTrapLayout>
 
     <!-- Stream information / statistics. A translucent right-side panel so the
          video stays visible; values are read from mpv only while open. -->
-    <FrameLayout
+    <dev.kdmn.mpvdroid.FocusTrapLayout
         android:id="@+id/diagnosticsOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -819,6 +819,6 @@
                 </ScrollView>
             </LinearLayout>
         </LinearLayout>
-    </FrameLayout>
+    </dev.kdmn.mpvdroid.FocusTrapLayout>
 
 </FrameLayout>
