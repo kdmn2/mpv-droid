@@ -1930,12 +1930,24 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun showPlayerLoading(messageRes: Int) {
         clearPendingPlaybackState()
         hidePlayerControls()
+        showSplash(true)
         playerProgress.visibility = View.VISIBLE
         playerMessage.setText(messageRes)
         retryButton.visibility = View.GONE
         editButton.visibility = View.GONE
         playerOverlay.visibility = View.VISIBLE
         requestTopmostFocus()
+    }
+
+    /** While a playlist loads, the logo replaces the panel over the video. */
+    private fun showSplash(visible: Boolean) {
+        findViewById<View>(R.id.splashBrand).visibility = if (visible) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.playerPanel).setBackgroundResource(
+            if (visible) 0 else R.drawable.panel_background,
+        )
+        findViewById<View>(R.id.playerOverlay).setBackgroundResource(
+            if (visible) R.color.bg else R.color.scrim,
+        )
     }
 
     /** A channel change keeps the picture: a spinner and the channel name. */
@@ -1967,6 +1979,7 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun showPlayerFailure(messageRes: Int) {
+        showSplash(false)
         clearPendingPlaybackState()
         hidePlayerControls()
         channelSpinner.visibility = View.GONE
@@ -1980,6 +1993,7 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun showPlayerEnded() {
+        showSplash(false)
         clearPendingPlaybackState()
         hidePlayerControls()
         channelSpinner.visibility = View.GONE

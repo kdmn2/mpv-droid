@@ -752,6 +752,7 @@
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/playerPanel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
@@ -760,6 +761,32 @@
                 android:minWidth="420dp"
                 android:orientation="vertical"
                 android:padding="32dp">
+
+                <!-- Launch graphic, shown only while a playlist loads. -->
+                <LinearLayout
+                    android:id="@+id/splashBrand"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="32dp"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:layout_width="208dp"
+                        android:layout_height="160dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/logo_mark" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:text="@string/url_title"
+                        android:textColor="@color/text"
+                        android:textSize="36sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <ProgressBar
                     android:id="@+id/playerProgress"
