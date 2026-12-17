@@ -314,11 +314,13 @@
                 tools:ignore="UselessParent">
 
                 <View
+                    android:id="@+id/browserSpacer"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="0.58" />
 
                 <LinearLayout
+                    android:id="@+id/browserPanel"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_marginStart="8dp"
@@ -346,7 +348,7 @@
                             android:maxLines="1"
                             android:text="@string/channels_header"
                             android:textColor="@color/text"
-                            android:textSize="26sp"
+                            android:textSize="22sp"
                             android:textStyle="bold" />
 
                         <Button
@@ -355,6 +357,10 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
+                            android:minWidth="0dp"
+                            android:minHeight="48dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
                             android:textSize="14sp"
                             android:visibility="gone" />
 
@@ -489,6 +495,17 @@
                     android:textSize="14sp"
                     android:fontFamily="monospace"
                     android:text="@string/time_unknown" />
+                <TextView
+                    android:id="@+id/transportIndicators"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="72dp"
+                    android:layout_marginEnd="72dp"
+                    android:gravity="center"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="@color/text_dim"
+                    android:textSize="12sp" />
                 <TextView
                     android:id="@+id/transportDuration"
                     android:layout_width="wrap_content"
@@ -786,6 +803,13 @@
                         android:textColor="@color/text"
                         android:textSize="36sp"
                         android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/splashVersion"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/text_dim"
+                        android:textSize="14sp" />
                 </LinearLayout>
 
                 <ProgressBar

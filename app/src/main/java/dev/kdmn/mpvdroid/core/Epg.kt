@@ -1,5 +1,7 @@
 package dev.kdmn.mpvdroid.core
 
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -22,6 +24,25 @@ class EpgGuide(
 ) {
     val isEmpty: Boolean get() = programmes.isEmpty()
 
+    /** Compact form of the already filtered guide, to show it at once next time. */
+    fun write(out: DataOutputStream) {
+        out.writeInt(programmes.size)
+        programmes.forEach { (id, list) ->
+            out.writeUTF(id)
+            out.writeInt(list.size)
+            list.forEach {
+                out.writeLong(it.start)
+                out.writeLong(it.stop)
+                out.writeUTF(it.title)
+            }
+        }
+        out.writeInt(idsByName.size)
+        idsByName.forEach { (name, id) ->
+            out.writeUTF(name)
+            out.writeUTF(id)
+        }
+    }
+
     /** Matches on `tvg-id` first, then on the channel's names. */
     fun nowNext(entry: GroupMetadataEntry, time: Long): NowNext? {
         val list = entry.tvgId?.let { programmes[it.lowercase()] }
@@ -34,6 +55,19 @@ class EpgGuide(
     }
 
     companion object {
+        fun read(input: DataInputStream): EpgGuide {
+            val programmes = HashMap<String, List<Programme>>()
+            repeat(input.readInt()) {
+                val id = input.readUTF()
+                programmes[id] = List(input.readInt()) {
+                    Programme(input.readLong(), input.readLong(), input.readUTF())
+                }
+            }
+            val idsByName = HashMap<String, String>()
+            repeat(input.readInt()) { idsByName[input.readUTF()] = input.readUTF() }
+            return EpgGuide(programmes, idsByName)
+        }
+
         fun normalize(name: String): String =
             name.lowercase().filter { it.isLetterOrDigit() || it == '+' }
     }

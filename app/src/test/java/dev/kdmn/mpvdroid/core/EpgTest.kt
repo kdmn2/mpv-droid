@@ -61,3 +61,18 @@ class EpgTest {
         )
     }
 }
+
+class EpgGuideCacheTest {
+    @Test
+    fun savedGuideAnswersLikeTheOriginal() {
+        val guide = EpgGuide(
+            mapOf("one" to listOf(Programme(10, 20, "Новости"), Programme(20, 30, "Film"))),
+            mapOf("channelone" to "one"),
+        )
+        val bytes = java.io.ByteArrayOutputStream()
+        guide.write(java.io.DataOutputStream(bytes))
+        val copy = EpgGuide.read(java.io.DataInputStream(bytes.toByteArray().inputStream()))
+        val entry = GroupMetadataEntry("u", null, null, null, "Channel One")
+        assertEquals(guide.nowNext(entry, 15), copy.nowNext(entry, 15))
+    }
+}

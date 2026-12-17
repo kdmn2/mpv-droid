@@ -7,6 +7,7 @@ import android.view.Surface
 import dev.jdtech.mpv.MPVLib
 import dev.kdmn.mpvdroid.core.CompactPlaybackStats
 import dev.kdmn.mpvdroid.core.CompactPlaybackStatsReader
+import dev.kdmn.mpvdroid.core.PlaybackIndicators
 import dev.kdmn.mpvdroid.core.ComponentVersion
 import dev.kdmn.mpvdroid.core.ComponentVersions
 import dev.kdmn.mpvdroid.core.MpvConf
@@ -437,6 +438,24 @@ class MpvController(
             CompactPlaybackStatsReader.read(source)
         } catch (_: Throwable) {
             CompactPlaybackStats.unavailable()
+        }
+    }
+
+    fun readIndicators(): String {
+        val library = mpv
+        if (!started || released || library == null) return ""
+        return try {
+            PlaybackIndicators.read(
+                object : DiagnosticPropertySource {
+                    override fun string(name: String): String? = library.getPropertyString(name)
+
+                    override fun double(name: String): Double? = library.getPropertyDouble(name)
+
+                    override fun long(name: String): Long? = library.getPropertyInt(name)?.toLong()
+                },
+            )
+        } catch (_: Throwable) {
+            ""
         }
     }
 

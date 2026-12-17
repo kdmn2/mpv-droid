@@ -141,3 +141,19 @@ class ChannelBrowserRowsTest {
         assertFalse(rows.isEmpty)
     }
 }
+class CollapsedGroupRowsTest {
+    @Test
+    fun collapsedGroupKeepsOnlyItsHeading() {
+        val rows = ChannelBrowserRowMapper.build(
+            labels = listOf("a", "b", "c"),
+            groups = listOf("News", "News", "Film"),
+            isCollapsed = { it == "News" },
+        ) { true }
+        assertEquals(ChannelBrowserRow.GroupHeader("News", true), rows.rowAt(0))
+        assertEquals(1, rows.channelCount)
+        assertEquals(3, rows.totalCount)
+        assertEquals(null, rows.displayOf(0))
+        assertEquals(0, rows.headerDisplayOf("News"))
+        assertEquals(2, rows.displayOf(2))
+    }
+}

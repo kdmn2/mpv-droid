@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -58,6 +59,12 @@ import dev.kdmn.mpvdroid.core.NowNext
 import dev.kdmn.mpvdroid.core.PictureAspect
 import dev.kdmn.mpvdroid.core.PictureScale
 import dev.kdmn.mpvdroid.core.PictureSettings
+import dev.kdmn.mpvdroid.core.DisplaySettings
+import dev.kdmn.mpvdroid.core.Favorite
+import dev.kdmn.mpvdroid.core.PlaylistMerger
+import dev.kdmn.mpvdroid.core.ListSpacing
+import dev.kdmn.mpvdroid.core.PanelSide
+import dev.kdmn.mpvdroid.core.ProgrammeDisplay
 import dev.kdmn.mpvdroid.core.PictureZoom
 import dev.kdmn.mpvdroid.core.PlaybackStatus
 import dev.kdmn.mpvdroid.core.PlayerBackDestination
@@ -91,6 +98,8 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private lateinit var savedUrls: SavedUrlStore
     private lateinit var menuSettings: MenuSettingsStore
+    private lateinit var displayStore: DisplaySettingsStore
+    private var display = DisplaySettings()
     private lateinit var behaviorSettings: BehaviorSettingsStore
     private lateinit var groupSettings: GroupSettingsStore
     private lateinit var pictureStore: PictureSettingsStore
@@ -113,9 +122,13 @@ class MainActivity : Activity(), MpvController.Listener {
     private var activeSource = 0
 
     private var channelEntries: List<GroupMetadataEntry?> = emptyList()
-    private var epgGuide: EpgGuide? = null
+    private val epgGuides = arrayOfNulls<EpgGuide>(SavedUrlStore.SOURCES)
+    private var sourceMerger: SourceMerger? = null
+    private var mergeGeneration = 0
+    private lateinit var favoritesStore: FavoritesStore
+    private var favorites: List<Favorite> = emptyList()
     private var epgLoadedAt = 0L
-    private var epgLoader: EpgLoader? = null
+    private val epgLoaders = arrayOfNulls<EpgLoader>(SavedUrlStore.SOURCES)
     private lateinit var urlSettingsButton: Button
     private lateinit var versionsSummary: TextView
     private lateinit var versionsScroll: ScrollView
@@ -173,6 +186,10 @@ class MainActivity : Activity(), MpvController.Listener {
     private var playlistUrls: List<String> = emptyList()
     private var groupAssignments: List<String?> = emptyList()
     private var browserRows: ChannelBrowserRows = ChannelBrowserRows.EMPTY
+
+    /** Folded groups per source; forgotten when the app closes. */
+    private val collapsedGroups = HashSet<Pair<Int, String?>>()
+    private var favoritesCollapsed = false
     private var currentIndex = -1
     private var lastFocusedCanonical = 0
     private var currentUrl: String? = null
@@ -335,6 +352,14 @@ class MainActivity : Activity(), MpvController.Listener {
         savedUrls = SavedUrlStore(this)
         mpvOptions = MpvOptionsStore(this)
         menuSettings = MenuSettingsStore(this)
+        favoritesStore = FavoritesStore(this)
+        favorites = favoritesStore.load()
+        displayStore = DisplaySettingsStore(this)
+        findViewById<TextView>(R.id.splashVersion).text = getString(
+            R.string.splash_version,
+            packageManager.getPackageInfo(packageName, 0).versionName,
+        )
+        display = displayStore.load()
         behaviorSettings = BehaviorSettingsStore(this)
         groupSettings = GroupSettingsStore(this)
         pictureStore = PictureSettingsStore(this)
@@ -342,9 +367,17 @@ class MainActivity : Activity(), MpvController.Listener {
 
         channelAdapter = ChannelBrowserAdapter(this)
         channelList.adapter = channelAdapter
+        applyDisplaySettings()
         channelList.setOnItemClickListener { _, _, position, _ ->
-            browserRows.canonicalAt(position)?.let(::onBrowserChannelChosen)
+            when (val row = browserRows.rowAt(position)) {
+                is ChannelBrowserRow.Channel -> onBrowserChannelChosen(row.canonicalIndex)
+                is ChannelBrowserRow.GroupHeader -> toggleGroup(row.group)
+                is ChannelBrowserRow.FavoritesHeader -> toggleFavoritesGroup()
+                is ChannelBrowserRow.FavoriteChannel -> chooseFavorite(row)
+                null -> Unit
+            }
         }
+        channelList.setOnItemLongClickListener { _, _, position, _ -> toggleFavorite(position) }
         channelList.setOnItemSelectedListener(object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
                 parent: AdapterView<*>?,
@@ -465,10 +498,10 @@ class MainActivity : Activity(), MpvController.Listener {
         registerBackCallback()
         // Reopen the saved source straight away on a fresh launch.
         if (savedInstanceState == null && playerAvailable &&
-            savedUrls.load(activeSource).isNotBlank()
+            (activeSource == SavedUrlStore.ALL || savedUrls.load(activeSource).isNotBlank())
         ) {
             resumeChannel = savedUrls.loadChannel(activeSource)
-            openUrl(activeSource)
+            if (activeSource == SavedUrlStore.ALL) openAll() else openUrl(activeSource)
         }
     }
 
@@ -629,8 +662,10 @@ class MainActivity : Activity(), MpvController.Listener {
         cancelGroupLoad()
         groupLoader?.close()
         groupLoader = null
-        epgLoader?.close()
-        epgLoader = null
+        epgLoaders.forEach { it?.close() }
+        epgLoaders.fill(null)
+        sourceMerger?.close()
+        sourceMerger = null
         findViewById<SurfaceView>(R.id.surfaceView).holder.removeCallback(surfaceCallback)
         // Release order matters: the AAR shares process-global native state, so
         // the main instance is always torn down before the secondary one.
@@ -993,8 +1028,61 @@ class MainActivity : Activity(), MpvController.Listener {
         urlError.visibility = View.GONE
         if (source != activeSource) resumeChannel = savedUrls.loadChannel(source)
         useSource(source)
+        mergeGeneration++
         startPlayback(resolveSource(urls[source]))
     }
+
+    /**
+     * Plays the combined list. A list built earlier is used at once and rebuilt
+     * behind it for next time; otherwise the splash shows while it is built.
+     */
+    private fun openAll(rebuild: Boolean = false) {
+        if (!playerAvailable) return
+        val sources = (0 until SavedUrlStore.SOURCES).map { resolveSource(savedUrls.load(it)) }
+        val target = File(uploadDirectory, "all_${sources.joinToString("\n").hashCode()}.m3u")
+        val merger = sourceMerger ?: SourceMerger().also { sourceMerger = it }
+        val generation = ++mergeGeneration
+        useSource(SavedUrlStore.ALL)
+        if (target.isFile && !rebuild) {
+            startPlayback(target.path)
+            merger.merge(sources, target, keepExisting = true) {}
+            return
+        }
+        showScreen(Screen.PLAYER)
+        showPlayerLoading(R.string.loading_stream)
+        merger.merge(sources, target, keepExisting = false) { ok ->
+            if (destroyed || generation != mergeGeneration) return@merge
+            if (ok || target.isFile) {
+                startPlayback(target.path)
+            } else {
+                currentUrl = target.path
+                showPlayerFailure(R.string.source_failed)
+            }
+        }
+    }
+
+    /** Changes source and returns to its last channel, or to [channelUrl]. */
+    private fun switchTo(source: Int, channelUrl: String? = null) {
+        hideContextMenu()
+        resumeUrl = channelUrl
+        resumeChannel = savedUrls.loadChannel(source)
+        if (source == SavedUrlStore.ALL) {
+            openAll()
+        } else {
+            useSource(source)
+            mergeGeneration++
+            startPlayback(resolveSource(savedUrls.load(source)))
+        }
+    }
+
+    private fun nextSource(): Int = (activeSource + 1) % (SavedUrlStore.ALL + 1)
+
+    private fun sourceName(source: Int): String =
+        if (source == SavedUrlStore.ALL) {
+            getString(R.string.source_all)
+        } else {
+            getString(R.string.source_name, source + 1)
+        }
 
     /** An uploaded file is stored as a token; players and loaders need its path. */
     private fun resolveSource(value: String): String =
@@ -1071,12 +1159,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun switchSource() {
         if (!playerAvailable || !hasTwoSources()) return
-        val source = 1 - activeSource
-        hideContextMenu()
-        useSource(source)
-        startPlayback(resolveSource(savedUrls.load(source)))
-        resumeUrl = null
-        resumeChannel = savedUrls.loadChannel(source)
+        switchTo(nextSource())
     }
 
     private fun startPlayback(url: String) {
@@ -1128,7 +1211,7 @@ class MainActivity : Activity(), MpvController.Listener {
         val channelUrl = playlistUrls.getOrNull(currentIndex) ?: resumeUrl
         val channel = currentIndex.takeIf { it >= 0 } ?: resumeChannel
         hideContextMenu()
-        startPlayback(url)
+        if (activeSource == SavedUrlStore.ALL) openAll(rebuild = true) else startPlayback(url)
         resumeUrl = channelUrl
         resumeChannel = channel
     }
@@ -1596,48 +1679,30 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun restoreListSelection() {
-        if (browserRows.channelCount == 0) {
+        if (browserRows.isEmpty) {
             if (isBrowserTopmost()) emptyMessage.requestFocus()
             return
         }
 
-        // Select the playing channel when its group is visible. If the user
-        // asked to hide the group that is currently playing, keep the stream
-        // untouched and merely land focus on a visible row.
+        // Select the playing channel when it is on screen, or the heading of its
+        // folded group. A hidden group leaves the stream alone and lands on a
+        // visible row.
         val display = browserRows.displayOf(currentIndex)
+            ?: currentIndex.takeIf { it in channels.indices }
+                ?.let { browserRows.headerDisplayOf(groupAssignments.getOrNull(it)) }
             ?: browserRows.displayOf(lastFocusedCanonical)
             ?: browserRows.firstChannelDisplay()
-            ?: return
-        val canonical = browserRows.canonicalAt(display) ?: return
-        lastFocusedCanonical = canonical
-        channelList.setItemChecked(display, true)
+            ?: 0
+        browserRows.canonicalAt(display)?.let {
+            lastFocusedCanonical = it
+            channelList.setItemChecked(display, true)
+        }
         channelList.setSelection(display)
         if (isBrowserTopmost()) channelList.requestFocus()
     }
 
     private fun onBrowserRowSelected(position: Int) {
-        when (val row = browserRows.rowAt(position)) {
-            is ChannelBrowserRow.Channel -> lastFocusedCanonical = row.canonicalIndex
-            is ChannelBrowserRow.GroupHeader -> {
-                // Headers are disabled, but some platforms still move the
-                // selector onto them. Continue to the nearest channel row.
-                val target = browserRows.channelDisplayAtOrAfter(position)
-                    ?: browserRows.channelDisplayAtOrBefore(position)
-                if (target != null && target != position) {
-                    channelList.post {
-                        if (!destroyed &&
-                            screen == Screen.LIST &&
-                            channelList.selectedItemPosition == position
-                        ) {
-                            channelList.setSelection(target)
-                        }
-                    }
-                } else if (browserRows.channelCount == 0) {
-                    emptyMessage.requestFocus()
-                }
-            }
-            null -> Unit
-        }
+        browserRows.canonicalAt(position)?.let { lastFocusedCanonical = it }
     }
 
     private fun isBrowserTopmost(): Boolean =
@@ -1690,9 +1755,16 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun visibleChannelRows(): ChannelBrowserRows {
         val hiddenGroups = groupSettings.hiddenGroups()
+        val marked = favorites.mapNotNull { favorite ->
+            val index = favorite.indexIn(playlistUrls, channels, activeSource)
+            // The second-stream chooser can only offer what is loaded.
+            if (index == null && secondaryBrowserMode) null
+            else ChannelBrowserRow.FavoriteChannel(favorite, index)
+        }
         return ChannelBrowserRowMapper.build(
             labels = channels,
             groups = groupAssignments,
+            isCollapsed = { group -> activeSource to group in collapsedGroups },
             isGroupVisible = { group ->
                 if (group == null) {
                     groupSettings.isUngroupedVisible()
@@ -1700,7 +1772,68 @@ class MainActivity : Activity(), MpvController.Listener {
                     group !in hiddenGroups
                 }
             },
-        )
+        ).withFavorites(marked, favoritesCollapsed)
+    }
+
+    private fun toggleFavoritesGroup() {
+        favoritesCollapsed = !favoritesCollapsed
+        applyChannelsToAdapter()
+        channelList.setSelection(0)
+    }
+
+    /** Long OK adds the channel to the favourites, or takes it out again. */
+    private fun toggleFavorite(position: Int): Boolean {
+        val row = browserRows.rowAt(position)
+        val existing = when (row) {
+            is ChannelBrowserRow.FavoriteChannel -> row.favorite
+            is ChannelBrowserRow.Channel -> favorites.firstOrNull {
+                it.indexIn(playlistUrls, channels, activeSource) == row.canonicalIndex
+            }
+            else -> return false
+        }
+        val updated = if (existing != null) {
+            favorites - existing
+        } else {
+            val index = (row as ChannelBrowserRow.Channel).canonicalIndex
+            val url = playlistUrls.getOrNull(index)?.takeIf { it.isNotEmpty() } ?: return true
+            favorites + Favorite(url, row.label, activeSource)
+        }
+        if (!favoritesStore.save(updated)) {
+            Toast.makeText(this, R.string.settings_save_failed, Toast.LENGTH_SHORT).show()
+            return true
+        }
+        favorites = updated
+        val top = channelList.getChildAt(position - channelList.firstVisiblePosition)?.top ?: 0
+        applyChannelsToAdapter()
+        // Stay on the same channel although the group above it changed size.
+        val target = (row as? ChannelBrowserRow.Channel)
+            ?.let { browserRows.displayOf(it.canonicalIndex) }
+            ?: position.coerceAtMost(channelAdapter.count - 1)
+        channelList.setSelectionFromTop(target, top)
+        val message = if (existing != null) R.string.favorite_removed else R.string.favorite_added
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        return true
+    }
+
+    private fun chooseFavorite(row: ChannelBrowserRow.FavoriteChannel) {
+        val index = row.canonicalIndex
+        if (index != null) return onBrowserChannelChosen(index)
+        val source = row.favorite.source
+        val available = source != activeSource &&
+            if (source == SavedUrlStore.ALL) hasTwoSources() else savedUrls.load(source).isNotBlank()
+        if (available) {
+            switchTo(source, row.favorite.url)
+        } else {
+            Toast.makeText(this, R.string.favorite_missing, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun toggleGroup(group: String?) {
+        val key = activeSource to group
+        if (!collapsedGroups.remove(key)) collapsedGroups.add(key)
+        applyChannelsToAdapter()
+        // Stay on the heading that was just pressed.
+        browserRows.headerDisplayOf(group)?.let(channelList::setSelection)
     }
 
     private fun applyChannelsToAdapter() {
@@ -1709,9 +1842,9 @@ class MainActivity : Activity(), MpvController.Listener {
         updateBrowserHeader()
         sourceButton.visibility =
             if (!secondaryBrowserMode && hasTwoSources()) View.VISIBLE else View.GONE
-        sourceButton.text = getString(R.string.source_current, activeSource + 1)
+        sourceButton.text = getString(R.string.source_button, sourceName(activeSource))
 
-        val hasChannels = browserRows.channelCount > 0
+        val hasChannels = !browserRows.isEmpty
         channelList.visibility = if (hasChannels) View.VISIBLE else View.GONE
         emptyMessage.visibility = if (hasChannels) View.GONE else View.VISIBLE
         if (!hasChannels) {
@@ -1720,14 +1853,17 @@ class MainActivity : Activity(), MpvController.Listener {
             )
         }
 
-        channelAdapter.submit(browserRows, currentIndex)
+        val starred = favorites.mapNotNullTo(HashSet()) {
+            it.indexIn(playlistUrls, channels, activeSource)
+        }
+        channelAdapter.submit(browserRows, currentIndex, starred)
     }
 
     private fun updateBrowserHeader() {
         listHeader.text = when {
             secondaryBrowserMode -> getString(R.string.second_stream_browser_header)
-            browserRows.channelCount == 0 -> getString(R.string.channels_header)
-            else -> getString(R.string.channels_header_count, browserRows.channelCount)
+            browserRows.isEmpty -> getString(R.string.channels_header)
+            else -> getString(R.string.channels_header_count, browserRows.totalCount)
         }
     }
 
@@ -1857,9 +1993,9 @@ class MainActivity : Activity(), MpvController.Listener {
         groupMetadata = null
         groupLoader?.cancel()
         channelEntries = emptyList()
-        epgGuide = null
+        epgGuides.fill(null)
         epgLoadedAt = 0L
-        epgLoader?.cancel()
+        epgLoaders.forEach { it?.cancel() }
     }
 
     // --- Programme guide ----------------------------------------------------
@@ -1867,16 +2003,28 @@ class MainActivity : Activity(), MpvController.Listener {
     /** The source's own guide URL wins over the one named in its playlist. */
     private fun loadEpg() {
         val metadata = groupMetadata ?: return
-        val saved = savedUrls.loadEpg(activeSource)
-        val url = if (saved.isBlank()) metadata.epgUrl.orEmpty() else resolveSource(saved)
-        if (url.isBlank() || metadata.entries.isEmpty()) return
-        epgLoadedAt = SystemClock.elapsedRealtime()
-        val loader = epgLoader ?: EpgLoader().also { epgLoader = it }
-        loader.load(url, metadata.entries) { guide ->
-            if (destroyed || guide == null) return@load
-            epgGuide = guide
-            if (screen == Screen.LIST) channelAdapter.notifyDataSetChanged()
-            updateTransport()
+        if (metadata.entries.isEmpty()) return
+        val all = activeSource == SavedUrlStore.ALL
+        val merged = groupLoadUrl
+        for (source in if (all) 0 until SavedUrlStore.SOURCES else activeSource..activeSource) {
+            val saved = savedUrls.loadEpg(source)
+            val url = when {
+                saved.isNotBlank() -> resolveSource(saved)
+                all && merged != null -> runCatching {
+                    File(merged).useLines { PlaylistMerger.epgUrl(it, source) }
+                }.getOrNull().orEmpty()
+                else -> metadata.epgUrl.orEmpty()
+            }
+            if (url.isBlank()) continue
+            epgLoadedAt = SystemClock.elapsedRealtime()
+            val loader = epgLoaders[source]
+                ?: EpgLoader(File(cacheDir, "epg")).also { epgLoaders[source] = it }
+            loader.load(url, metadata.entries) { guide ->
+                if (destroyed) return@load
+                epgGuides[source] = guide
+                if (screen == Screen.LIST) channelAdapter.notifyDataSetChanged()
+                updateTransport()
+            }
         }
     }
 
@@ -1888,7 +2036,8 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun nowNext(index: Int): NowNext? {
         val entry = channelEntries.getOrNull(index) ?: return null
-        return epgGuide?.nowNext(entry, System.currentTimeMillis())
+        val time = System.currentTimeMillis()
+        return epgGuides.firstNotNullOfOrNull { it?.nowNext(entry, time) }
     }
 
     private fun programmeLine(index: Int): String? {
@@ -1965,9 +2114,13 @@ class MainActivity : Activity(), MpvController.Listener {
         val name = channels.getOrNull(currentIndex) ?: return
         val now = nowNext(currentIndex)?.now?.title
         channelBanner.text = if (now == null) name else "$name\n$now"
-        channelBanner.visibility = View.VISIBLE
         uiHandler.removeCallbacks(bannerHider)
-        uiHandler.postDelayed(bannerHider, BANNER_MS)
+        if (display.bannerSeconds == 0) {
+            channelBanner.visibility = View.GONE
+            return
+        }
+        channelBanner.visibility = View.VISIBLE
+        uiHandler.postDelayed(bannerHider, display.bannerSeconds * 1_000L)
     }
 
     private fun stepChannel(delta: Int) {
@@ -2042,7 +2195,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun scheduleTransportHide() {
         uiHandler.removeCallbacks(transportHider)
-        uiHandler.postDelayed(transportHider, TRANSPORT_HIDE_MS)
+        uiHandler.postDelayed(transportHider, display.controlsSeconds * 1_000L)
     }
 
     private fun hideTransport() {
@@ -2124,6 +2277,9 @@ class MainActivity : Activity(), MpvController.Listener {
         val height = resolution?.substringAfter('x', "")?.toIntOrNull()
         val text = if (height == null) "" else "${height}p"
         if (transportStats.text.toString() != text) transportStats.text = text
+        val indicators = controller?.readIndicators().orEmpty()
+        val line = findViewById<TextView>(R.id.transportIndicators)
+        if (line.text.toString() != indicators) line.text = indicators
     }
 
     private fun updatePlayPause(paused: Boolean) {
@@ -2286,7 +2442,7 @@ class MainActivity : Activity(), MpvController.Listener {
         }
         rows.add(MenuRow(getString(R.string.menu_reload_playlist)) { reloadPlaylist() })
         if (hasTwoSources()) {
-            val other = getString(R.string.source_switch, 2 - activeSource)
+            val other = getString(R.string.source_switch, sourceName(nextSource()))
             rows.add(MenuRow(other) { switchSource() })
         }
         if (ContextMenuFeature.SECOND_STREAM in visible) {
@@ -2445,6 +2601,7 @@ class MainActivity : Activity(), MpvController.Listener {
         settingsTitle.text = page ?: getString(R.string.settings_title)
         when (page) {
             null -> buildSettingsRoot()
+            getString(R.string.settings_section_display) -> buildDisplayPage()
             getString(R.string.settings_section_picture) -> buildPicturePage()
             getString(R.string.settings_section_behavior) -> buildBehaviorPage()
             getString(R.string.settings_section_menu) -> buildMenuItemsPage()
@@ -2468,11 +2625,128 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun buildSettingsRoot() {
         val pages = MpvOptionCatalog.categories.map { it.title }.toMutableList()
         pages.add(1, getString(R.string.settings_section_picture))
+        pages.add(0, getString(R.string.settings_section_display))
         pages.add(getString(R.string.settings_section_behavior))
         pages.add(getString(R.string.settings_section_menu))
         pages.add(getString(R.string.settings_section_groups))
         pages.add(getString(R.string.settings_section_advanced))
         pages.forEach { page -> addSettingsButton("$page  ›") { showSettingsPage(page) } }
+    }
+
+    private fun buildDisplayPage() {
+        addDisplayRow(
+            R.string.display_text_size,
+            DisplaySettings.TEXT_SIZES,
+            display.channelTextSp,
+            { getString(R.string.display_text_size_value, it) },
+        ) { copy(channelTextSp = it) }
+        addDisplayRow(R.string.display_spacing, ListSpacing.entries, display.spacing, { it.label }) {
+            copy(spacing = it)
+        }
+        addDisplayRow(
+            R.string.display_programme,
+            ProgrammeDisplay.entries,
+            display.programme,
+            { it.label },
+        ) { copy(programme = it) }
+        addDisplayRow(
+            R.string.display_numbers,
+            listOf(false, true),
+            display.channelNumbers,
+            { getString(if (it) R.string.display_on else R.string.display_off) },
+        ) { copy(channelNumbers = it) }
+        addDisplayRow(
+            R.string.display_panel_width,
+            DisplaySettings.PANEL_WIDTHS,
+            display.panelWidthPercent,
+            { getString(R.string.display_percent, it) },
+        ) { copy(panelWidthPercent = it) }
+        addDisplayRow(R.string.display_panel_side, PanelSide.entries, display.panelSide, { it.label }) {
+            copy(panelSide = it)
+        }
+        addDisplayRow(
+            R.string.display_panel_opacity,
+            DisplaySettings.PANEL_OPACITIES,
+            display.panelOpacityPercent,
+            { getString(R.string.display_percent, it) },
+        ) { copy(panelOpacityPercent = it) }
+        addDisplayRow(
+            R.string.display_banner,
+            DisplaySettings.BANNER_SECONDS,
+            display.bannerSeconds,
+            { if (it == 0) getString(R.string.display_off) else getString(R.string.display_seconds, it) },
+        ) { copy(bannerSeconds = it) }
+        addDisplayRow(
+            R.string.display_controls,
+            DisplaySettings.CONTROLS_SECONDS,
+            display.controlsSeconds,
+            { getString(R.string.display_seconds, it) },
+        ) { copy(controlsSeconds = it) }
+        addSettingsButton(getString(R.string.display_reset)) { saveDisplay(DisplaySettings()) }
+    }
+
+    private fun <T> addDisplayRow(
+        titleRes: Int,
+        choices: List<T>,
+        current: T,
+        label: (T) -> String,
+        change: DisplaySettings.(T) -> DisplaySettings,
+    ) {
+        val title = getString(titleRes)
+        addSettingsButton(getString(R.string.menu_row_format, title, label(current))) {
+            PictureSettingsDialog.showChoice(
+                activity = this,
+                title = title,
+                labels = choices.map(label),
+                checkedIndex = choices.indexOf(current),
+            ) { index -> saveDisplay(display.change(choices[index])) }
+        }
+    }
+
+    private fun saveDisplay(settings: DisplaySettings) {
+        if (!displayStore.save(settings)) {
+            Toast.makeText(this, R.string.settings_save_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        display = settings
+        applyDisplaySettings()
+        rebuildSettingsPreservingFocus()
+    }
+
+    private fun applyDisplaySettings() {
+        channelAdapter.style = display
+        channelList.dividerHeight = dp(display.spacing.dividerDp)
+
+        val panel = findViewById<LinearLayout>(R.id.browserPanel)
+        val spacer = findViewById<View>(R.id.browserSpacer)
+        val row = panel.parent as LinearLayout
+        val left = display.panelSide == PanelSide.LEFT
+        if ((row.indexOfChild(panel) == 0) != left) {
+            row.removeView(panel)
+            row.addView(panel, if (left) 0 else row.childCount)
+        }
+        val share = display.panelWidthPercent / 100f
+        (spacer.layoutParams as LinearLayout.LayoutParams).weight = 1f - share
+
+        val compact = display.spacing == ListSpacing.COMPACT
+        val outer = dp(if (compact) 12 else 24)
+        val inner = dp(if (compact) 12 else 20)
+        panel.layoutParams = (panel.layoutParams as LinearLayout.LayoutParams).apply {
+            weight = share
+            topMargin = outer
+            bottomMargin = outer
+            marginStart = if (left) dp(16) else dp(8)
+            marginEnd = if (left) dp(8) else dp(16)
+        }
+        panel.setPadding(inner, inner, inner, inner)
+        (panel.background.mutate() as? GradientDrawable)?.setColor(
+            (display.panelOpacityPercent * 255 / 100 shl 24) or PANEL_RGB,
+        )
+        val buttonSize = dp(if (compact) 48 else 64)
+        browserSettingsButton.layoutParams = browserSettingsButton.layoutParams.apply {
+            width = buttonSize
+            height = buttonSize
+        }
     }
 
     private fun buildPicturePage() {
@@ -3166,8 +3440,7 @@ class MainActivity : Activity(), MpvController.Listener {
         const val EPG_REFRESH_MS = 6 * 60 * 60 * 1000L
         const val SEEK_MAX = 1000
         const val TRANSPORT_TICK_MS = 500L
-        const val TRANSPORT_HIDE_MS = 5_000L
-        const val BANNER_MS = 3_000L
+        const val PANEL_RGB = 0x1B1B22
         const val DIAGNOSTICS_TICK_MS = 1000L
         const val MAX_VISIBLE_VERSION_ROWS = 4
         const val VERSIONS_MAX_HEIGHT_DP = 132

@@ -3,12 +3,27 @@ package dev.kdmn.mpvdroid.core
 /**
  * Rows rendered by the right-side channel browser.
  *
- * [GroupHeader] rows are non-selectable labels. [Channel] rows carry the
+ * [GroupHeader] rows fold their group away and back. [Channel] rows carry the
  * canonical mpv playlist index so the UI never has to confuse a display
  * position with `playlist-pos`.
  */
 sealed interface ChannelBrowserRow {
-    data class GroupHeader(val group: String?) : ChannelBrowserRow
+    data class GroupHeader(
+        val group: String?,
+        val collapsed: Boolean = false,
+    ) : ChannelBrowserRow {
+        /** Channels in the group, shown or folded away. Not part of equality. */
+        var size: Int = 0
+            internal set
+    }
+
+    data class FavoritesHeader(val collapsed: Boolean, val size: Int) : ChannelBrowserRow
+
+    /** A marked channel; [canonicalIndex] is null when another source has it. */
+    data class FavoriteChannel(
+        val favorite: Favorite,
+        val canonicalIndex: Int?,
+    ) : ChannelBrowserRow
 
     data class Channel(
         val canonicalIndex: Int,
@@ -27,7 +42,16 @@ class ChannelBrowserRows private constructor(
     val rows: List<ChannelBrowserRow>,
     private val canonicalToDisplay: Map<Int, Int>,
 ) {
+    /** Channels on screen; those in collapsed groups are not counted. */
     val channelCount: Int get() = canonicalToDisplay.size
+
+    /** Channels in every shown group, collapsed or not. */
+    val totalCount: Int
+        get() = rows.sumOf { (it as? ChannelBrowserRow.GroupHeader)?.size ?: 0 }
+
+    fun headerDisplayOf(group: String?): Int? =
+        rows.indexOfFirst { it is ChannelBrowserRow.GroupHeader && it.group == group }
+            .takeIf { it >= 0 }
 
     val isEmpty: Boolean get() = rows.isEmpty()
 
@@ -35,7 +59,22 @@ class ChannelBrowserRows private constructor(
 
     /** Canonical mpv index for a display row, or null for headers/out-of-range. */
     fun canonicalAt(displayPosition: Int): Int? =
-        (rows.getOrNull(displayPosition) as? ChannelBrowserRow.Channel)?.canonicalIndex
+        when (val row = rows.getOrNull(displayPosition)) {
+            is ChannelBrowserRow.Channel -> row.canonicalIndex
+            is ChannelBrowserRow.FavoriteChannel -> row.canonicalIndex
+            else -> null
+        }
+
+    /** The same rows below a favourites group. */
+    fun withFavorites(
+        favorites: List<ChannelBrowserRow.FavoriteChannel>,
+        collapsed: Boolean,
+    ): ChannelBrowserRows {
+        if (favorites.isEmpty()) return this
+        val top = listOf(ChannelBrowserRow.FavoritesHeader(collapsed, favorites.size)) +
+            if (collapsed) emptyList() else favorites
+        return ChannelBrowserRows(top + rows, canonicalToDisplay.mapValues { it.value + top.size })
+    }
 
     /** Display row for a canonical mpv index, or null when the group is hidden. */
     fun displayOf(canonicalIndex: Int): Int? = canonicalToDisplay[canonicalIndex]
@@ -84,6 +123,7 @@ object ChannelBrowserRowMapper {
     fun build(
         labels: List<String>,
         groups: List<String?>,
+        isCollapsed: (String?) -> Boolean = { false },
         isGroupVisible: (String?) -> Boolean,
     ): ChannelBrowserRows {
         if (labels.isEmpty()) return ChannelBrowserRows.EMPTY
@@ -103,7 +143,9 @@ object ChannelBrowserRowMapper {
         val rows = ArrayList<ChannelBrowserRow>(labels.size + indicesByGroup.size)
         val canonicalToDisplay = HashMap<Int, Int>(labels.size)
         for ((group, indices) in indicesByGroup) {
-            rows.add(ChannelBrowserRow.GroupHeader(group))
+            val collapsed = isCollapsed(group)
+            rows.add(ChannelBrowserRow.GroupHeader(group, collapsed).also { it.size = indices.size })
+            if (collapsed) continue
             for (canonicalIndex in indices) {
                 canonicalToDisplay[canonicalIndex] = rows.size
                 rows.add(

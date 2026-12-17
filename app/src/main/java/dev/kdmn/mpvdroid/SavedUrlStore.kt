@@ -17,7 +17,13 @@ class SavedUrlStore(context: Context) {
 
     /** The source that was playing last; falls back to the first one. */
     fun activeSource(): Int =
-        preferences.getInt(KEY_ACTIVE, 0).takeIf { it in 0 until SOURCES && load(it).isNotBlank() } ?: 0
+        preferences.getInt(KEY_ACTIVE, 0).takeIf { source ->
+            if (source == ALL) {
+                (0 until SOURCES).all { load(it).isNotBlank() }
+            } else {
+                source in 0 until SOURCES && load(source).isNotBlank()
+            }
+        } ?: 0
 
     fun setActiveSource(source: Int) {
         preferences.edit().putInt(KEY_ACTIVE, source).apply()
@@ -29,7 +35,9 @@ class SavedUrlStore(context: Context) {
             .putString(key(KEY_URL, source), url)
             .putString(key(KEY_EPG, source), epgUrl)
         // A channel number only means something within its own source.
-        if (url != load(source)) editor.remove(key(KEY_CHANNEL, source))
+        if (url != load(source)) {
+            editor.remove(key(KEY_CHANNEL, source)).remove(key(KEY_CHANNEL, ALL))
+        }
         return editor.commit()
     }
 
@@ -46,6 +54,9 @@ class SavedUrlStore(context: Context) {
 
     companion object {
         const val SOURCES = 2
+
+        /** The combined list of every source; it has no URL of its own. */
+        const val ALL = SOURCES
         private const val PREFERENCES_NAME = "mpv_droid"
         private const val KEY_URL = "url"
         private const val KEY_EPG = "epg"
