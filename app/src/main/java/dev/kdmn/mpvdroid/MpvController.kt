@@ -41,6 +41,9 @@ class MpvController(
         fun onPlaylistChanged()
         fun onPlaybackFailed(error: Int)
         fun onPlaybackEnded()
+
+        /** Width over height when the video is sent straight to the surface. */
+        fun onDirectVideoShape(aspect: Float?) = Unit
     }
 
     data class PlaylistSnapshot(
@@ -75,6 +78,57 @@ class MpvController(
     private var endedNotified = false
     private var cachedCount = -1
     private var cachedLabels: List<String> = emptyList()
+
+    /**
+     * Direct output hands decoded frames to the screen without drawing them on
+     * the GPU. mpv cannot draw subtitles or scale the picture in this mode.
+     */
+    private var directVideo = role == PlayerRole.MAIN && VideoOutputStore(context).isDirect()
+    private var directAttempts = 0
+
+    private val videoOutput: String get() = if (directVideo) "mediacodec_embed" else "gpu"
+
+    /** A stream the hardware cannot decode has no picture directly, so draw it. */
+    private val directCheck = object : Runnable {
+        override fun run() {
+            val library = mpv
+            if (released || library == null || !directVideo) return
+            val decoder = library.getPropertyString("hwdec-current").orEmpty()
+            val width = library.getPropertyInt("video-params/dw") ?: 0
+            val height = library.getPropertyInt("video-params/dh") ?: 0
+            if (decoder == "mediacodec" && width > 0 && height > 0) {
+                listener.onDirectVideoShape(width.toFloat() / height)
+            } else if (decoder.isNotEmpty() && decoder != "mediacodec" && width > 0) {
+                runCatching { library.setPropertyString("vo", "gpu") }
+                listener.onDirectVideoShape(null)
+            } else if (++directAttempts < DIRECT_CHECKS) {
+                mainHandler.postDelayed(this, DIRECT_CHECK_MS)
+            }
+        }
+    }
+
+    /** Switches between direct and GPU output while playing. */
+    fun setDirectVideo(enabled: Boolean) {
+        val library = mpv
+        if (role != PlayerRole.MAIN) return
+        directVideo = enabled
+        if (!started || released || library == null) return
+        val hwdec = if (enabled) {
+            "mediacodec"
+        } else {
+            MpvOptionsStore(appContext).options()["hwdec"] ?: PlayerProfile.options(role).hwdec
+        }
+        runCatching { library.setPropertyString("hwdec", hwdec) }
+        if (surfaceAttached) runCatching { library.setPropertyString("vo", videoOutput) }
+        listener.onDirectVideoShape(null)
+        restartDirectCheck()
+    }
+
+    private fun restartDirectCheck() {
+        mainHandler.removeCallbacks(directCheck)
+        directAttempts = 0
+        if (directVideo) mainHandler.postDelayed(directCheck, DIRECT_CHECK_MS)
+    }
 
     private val idleCheck = Runnable {
         if (released || failureShown || endedNotified || !loadedOnce) return@Runnable
@@ -148,6 +202,11 @@ class MpvController(
                 MpvOptionsStore(appContext).options().forEach { (name, value) ->
                     runCatching { library.setOptionString(name, value) }
                 }
+            }
+
+            if (directVideo) {
+                library.setOptionString("vo", videoOutput)
+                library.setOptionString("hwdec", "mediacodec")
             }
 
             // The surface is only attached while the player screen is visible.
@@ -539,6 +598,7 @@ class MpvController(
     fun applyUserOption(name: String, value: String?) {
         val library = mpv
         if (!started || released || library == null || !MpvConf.isAllowed(name)) return
+        if (directVideo && name == "hwdec") return
         runCatching {
             val profile = PlayerProfile.options(role)
             val target = value
@@ -600,7 +660,7 @@ class MpvController(
             library.attachSurface(surface)
             surfaceAttached = true
             library.setPropertyString("force-window", "yes")
-            library.setPropertyString("vo", "gpu")
+            library.setPropertyString("vo", videoOutput)
             pendingUrl?.let { url ->
                 pendingUrl = null
                 startLoad(library, url)
@@ -756,6 +816,11 @@ class MpvController(
             return
         }
         listener.onFileLoaded()
+        if (directVideo) {
+            // The previous channel may have fallen back to the GPU.
+            if (surfaceAttached) runCatching { mpv?.setPropertyString("vo", videoOutput) }
+            restartDirectCheck()
+        }
     }
 
     private fun handleFailure(error: Int) {
@@ -834,6 +899,8 @@ class MpvController(
     }
 
     private companion object {
+        const val DIRECT_CHECKS = 10
+        const val DIRECT_CHECK_MS = 1_500L
         const val HW_CODECS = "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1"
         const val LOAD_TIMEOUT_MS = 30_000L
         const val MAX_TRACK_READS = 64

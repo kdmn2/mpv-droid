@@ -162,4 +162,8 @@
     <string name="display_seconds">%1$d seconds</string>
     <string name="display_reset">Reset layout and text</string>
     <string name="splash_version">Version %1$s</string>
+    <string name="video_output">Video output</string>
+    <string name="video_output_standard">Standard</string>
+    <string name="video_output_direct">Direct</string>
+    <string name="video_output_hint">Direct drops fewer frames on live 60 fps channels. Subtitles, scaling, zoom and picture adjustments do not work with it.</string>
 </resources>

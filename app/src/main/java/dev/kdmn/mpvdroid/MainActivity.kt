@@ -2750,6 +2750,20 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun buildPicturePage() {
+        val store = VideoOutputStore(this)
+        val output = getString(
+            if (store.isDirect()) R.string.video_output_direct else R.string.video_output_standard,
+        )
+        addSettingsButton(getString(R.string.menu_row_format, getString(R.string.video_output), output)) {
+            val direct = !store.isDirect()
+            if (!store.setDirect(direct)) {
+                Toast.makeText(this, R.string.settings_save_failed, Toast.LENGTH_SHORT).show()
+            } else {
+                controller?.setDirectVideo(direct)
+                rebuildSettingsPreservingFocus()
+            }
+        }
+        addSettingsInfo(R.string.video_output_hint)
         addSettingsButton(getString(R.string.picture_aspect_button, currentPicture.aspect.label)) {
             showPictureAspectDialog()
         }
@@ -3315,6 +3329,26 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun hideKeyboard() {
         val inputMethodManager = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         inputMethodManager?.hideSoftInputFromWindow(urlInput.windowToken, 0)
+    }
+
+    /** Direct output fills its surface, so the surface takes the video's shape. */
+    override fun onDirectVideoShape(aspect: Float?) {
+        if (destroyed) return
+        val surface = findViewById<SurfaceView>(R.id.surfaceView)
+        val parent = surface.parent as View
+        var width = FrameLayout.LayoutParams.MATCH_PARENT
+        var height = FrameLayout.LayoutParams.MATCH_PARENT
+        if (aspect != null && parent.width > 0 && parent.height > 0) {
+            val wide = parent.width.toFloat() / parent.height
+            if (aspect > wide * 1.01f) height = (parent.width / aspect).toInt()
+            if (aspect < wide / 1.01f) width = (parent.height * aspect).toInt()
+        }
+        val params = surface.layoutParams as FrameLayout.LayoutParams
+        if (params.width == width && params.height == height) return
+        params.width = width
+        params.height = height
+        params.gravity = android.view.Gravity.CENTER
+        surface.layoutParams = params
     }
 
     override fun onFileLoaded() {
