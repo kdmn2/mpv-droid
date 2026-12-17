@@ -1672,7 +1672,8 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun focusUrlInput() {
         urlInput.post {
             if (destroyed || screen != Screen.URL) return@post
-            val input = urlInputs[activeSource]
+            // "All sources" has no address box of its own.
+            val input = urlInputs.getOrElse(activeSource) { urlInput }
             input.requestFocus()
             input.setSelection(input.text.length)
         }
