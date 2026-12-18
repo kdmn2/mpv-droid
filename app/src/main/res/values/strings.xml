@@ -81,6 +81,10 @@
     <string name="menu_statistics">Statistics</string>
     <string name="menu_settings">Settings</string>
     <string name="menu_change_url">Change URL</string>
+    <string name="refresh_off">Playlist refresh: off</string>
+    <string name="refresh_minutes">Playlist refresh: every %1$d min</string>
+    <string name="refresh_hour">Playlist refresh: every hour</string>
+    <string name="refresh_hours">Playlist refresh: every %1$d hours</string>
     <string name="menu_check_updates">Check for updates</string>
     <string name="update_title">Version %1$s is available</string>
     <string name="update_message">The app downloads it and Android asks you to confirm. Your settings are kept.</string>

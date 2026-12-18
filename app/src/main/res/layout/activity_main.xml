@@ -89,7 +89,7 @@
                 android:imeOptions="actionGo"
                 android:importantForAutofill="no"
                 android:inputType="textUri"
-                android:nextFocusDown="@id/openButton"
+                android:nextFocusDown="@id/refreshButton"
                 android:nextFocusUp="@id/urlInput"
                 android:padding="12dp"
                 android:saveEnabled="false"
@@ -101,13 +101,22 @@
                 android:textSize="18sp" />
 
             <Button
+                android:id="@+id/refreshButton"
+                style="@style/Widget.MpvDroid.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:nextFocusDown="@id/openButton"
+                android:nextFocusUp="@id/epgInput" />
+
+            <Button
                 android:id="@+id/openButton"
                 style="@style/Widget.MpvDroid.Button"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:nextFocusDown="@id/urlInput2"
-                android:nextFocusUp="@id/epgInput"
+                android:nextFocusUp="@id/refreshButton"
                 android:text="@string/url_open" />
 
             <TextView
@@ -150,7 +159,7 @@
                 android:imeOptions="actionGo"
                 android:importantForAutofill="no"
                 android:inputType="textUri"
-                android:nextFocusDown="@id/openButton2"
+                android:nextFocusDown="@id/refreshButton2"
                 android:nextFocusUp="@id/urlInput2"
                 android:padding="12dp"
                 android:saveEnabled="false"
@@ -162,13 +171,22 @@
                 android:textSize="18sp" />
 
             <Button
+                android:id="@+id/refreshButton2"
+                style="@style/Widget.MpvDroid.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:nextFocusDown="@id/openButton2"
+                android:nextFocusUp="@id/epgInput2" />
+
+            <Button
                 android:id="@+id/openButton2"
                 style="@style/Widget.MpvDroid.Button"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:nextFocusDown="@id/uploadButton"
-                android:nextFocusUp="@id/epgInput2"
+                android:nextFocusUp="@id/refreshButton2"
                 android:text="@string/url_open" />
 
             <Button

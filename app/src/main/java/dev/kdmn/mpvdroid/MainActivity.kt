@@ -72,6 +72,7 @@ import dev.kdmn.mpvdroid.core.PlayerBackDestination
 import dev.kdmn.mpvdroid.core.PlaylistGroupMatcher
 import dev.kdmn.mpvdroid.core.PlaylistGroupMetadata
 import dev.kdmn.mpvdroid.core.PlaylistGroupParser
+import dev.kdmn.mpvdroid.core.RefreshInterval
 import dev.kdmn.mpvdroid.core.RecalledChannel
 import dev.kdmn.mpvdroid.core.ReconnectPolicy
 import dev.kdmn.mpvdroid.core.SecondStreamTargets
@@ -113,6 +114,7 @@ class MainActivity : Activity(), MpvController.Listener {
     private lateinit var urlError: TextView
     private lateinit var openButton: Button
     private lateinit var openButton2: Button
+    private lateinit var refreshButtons: List<Button>
     private lateinit var urlInputs: List<EditText>
     private lateinit var epgInputs: List<EditText>
     private lateinit var sourceButton: Button
@@ -196,8 +198,11 @@ class MainActivity : Activity(), MpvController.Listener {
     private var playlistFetchedAt = 0L
     private val playlistRefresher = object : Runnable {
         override fun run() {
-            refreshPlaylist(PLAYLIST_STALE_MS)
-            uiHandler.postDelayed(this, PLAYLIST_REFRESH_MS)
+            val interval = refreshIntervalMs()
+            if (interval > 0) {
+                refreshPlaylist(interval / 2)
+                uiHandler.postDelayed(this, interval)
+            }
         }
     }
     private var lastFocusedCanonical = 0
@@ -409,6 +414,12 @@ class MainActivity : Activity(), MpvController.Listener {
 
         activeSource = savedUrls.activeSource()
         for (source in 0 until SavedUrlStore.SOURCES) {
+            refreshButtons[source].text = refreshLabel(savedUrls.loadRefreshMinutes(source))
+            refreshButtons[source].setOnClickListener {
+                val minutes = RefreshInterval.next(savedUrls.loadRefreshMinutes(source))
+                savedUrls.saveRefreshMinutes(source, minutes)
+                refreshButtons[source].text = refreshLabel(minutes)
+            }
             urlInputs[source].setText(savedUrls.load(source))
             epgInputs[source].setText(savedUrls.loadEpg(source))
             for (input in listOf(urlInputs[source], epgInputs[source])) {
@@ -542,6 +553,7 @@ class MainActivity : Activity(), MpvController.Listener {
         urlError = findViewById(R.id.urlError)
         openButton = findViewById(R.id.openButton)
         openButton2 = findViewById(R.id.openButton2)
+        refreshButtons = listOf(findViewById(R.id.refreshButton), findViewById(R.id.refreshButton2))
         urlInputs = listOf(urlInput, findViewById(R.id.urlInput2))
         epgInputs = listOf(findViewById(R.id.epgInput), findViewById(R.id.epgInput2))
         sourceButton = findViewById(R.id.sourceButton)
@@ -623,11 +635,10 @@ class MainActivity : Activity(), MpvController.Listener {
         // The inset resumes only if it was actually playing before the stop.
         secondStream.resumeAfterLifecycle()
         // Events may have come and gone while the app was in the background.
-        refreshPlaylist(PLAYLIST_STALE_MS)
+        refreshPlaylist(staleAfterMs())
         uiHandler.removeCallbacks(updateCheck)
         uiHandler.postDelayed(updateCheck, UPDATE_DELAY_MS)
-        uiHandler.removeCallbacks(playlistRefresher)
-        uiHandler.postDelayed(playlistRefresher, PLAYLIST_REFRESH_MS)
+        scheduleRefresh()
     }
 
     override fun onResume() {
@@ -1129,6 +1140,35 @@ class MainActivity : Activity(), MpvController.Listener {
 
     // --- Quiet playlist refresh ---------------------------------------------
 
+    /** The channel list of the playing source; the combined list follows the busiest source. */
+    private fun refreshIntervalMs(): Long {
+        val minutes = if (activeSource == SavedUrlStore.ALL) {
+            RefreshInterval.shortest((0 until SavedUrlStore.SOURCES).map(savedUrls::loadRefreshMinutes))
+        } else {
+            savedUrls.loadRefreshMinutes(activeSource)
+        }
+        return minutes * 60_000L
+    }
+
+    /** Coming back or opening the list fetches again once a minute has passed, if refreshing is on. */
+    private fun staleAfterMs(): Long {
+        val interval = refreshIntervalMs()
+        return if (interval == 0L) Long.MAX_VALUE else minOf(interval, PLAYLIST_STALE_MS)
+    }
+
+    private fun scheduleRefresh() {
+        uiHandler.removeCallbacks(playlistRefresher)
+        val interval = refreshIntervalMs()
+        if (interval > 0) uiHandler.postDelayed(playlistRefresher, interval)
+    }
+
+    private fun refreshLabel(minutes: Int): String = when {
+        minutes == 0 -> getString(R.string.refresh_off)
+        minutes == 60 -> getString(R.string.refresh_hour)
+        minutes % 60 == 0 -> getString(R.string.refresh_hours, minutes / 60)
+        else -> getString(R.string.refresh_minutes, minutes)
+    }
+
     private fun canRefreshPlaylist(): Boolean =
         playerAvailable && !destroyed && activityVisible && screen != Screen.URL &&
             !secondaryBrowserMode && !secondStream.isActive() && !streamSwap.isSwapping &&
@@ -1278,6 +1318,7 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun useSource(source: Int) {
         activeSource = source
         savedUrls.setActiveSource(source)
+        scheduleRefresh()
     }
 
     private fun hasTwoSources(): Boolean =
@@ -2006,7 +2047,7 @@ class MainActivity : Activity(), MpvController.Listener {
         hidePlayerControls()
         refreshChannels()
         showScreen(Screen.LIST)
-        refreshPlaylist(PLAYLIST_STALE_MS)
+        refreshPlaylist(staleAfterMs())
     }
 
     /**
@@ -3614,7 +3655,6 @@ class MainActivity : Activity(), MpvController.Listener {
         const val PLAYLIST_STALE_MS = 60_000L
         const val UPDATE_DELAY_MS = 15_000L
         const val UPDATE_INTERVAL_MS = 6 * 60 * 60_000L
-        const val PLAYLIST_REFRESH_MS = 5 * 60_000L
         const val UPLOAD_PORT = 8080
         const val EPG_REFRESH_MS = 6 * 60 * 60 * 1000L
         const val SEEK_MAX = 1000

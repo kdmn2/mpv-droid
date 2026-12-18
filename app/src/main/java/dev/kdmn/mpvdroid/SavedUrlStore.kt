@@ -1,6 +1,7 @@
 package dev.kdmn.mpvdroid
 
 import android.content.Context
+import dev.kdmn.mpvdroid.core.RefreshInterval
 
 /**
  * Persists the playlist sources: for each, its URL, an optional EPG URL and the
@@ -14,6 +15,14 @@ class SavedUrlStore(context: Context) {
     fun load(source: Int): String = preferences.getString(key(KEY_URL, source), null).orEmpty()
 
     fun loadEpg(source: Int): String = preferences.getString(key(KEY_EPG, source), null).orEmpty()
+
+    /** Minutes between background refreshes of the channel list; 0 is never. */
+    fun loadRefreshMinutes(source: Int): Int =
+        preferences.getInt(key(KEY_REFRESH, source), RefreshInterval.DEFAULT_MINUTES)
+
+    fun saveRefreshMinutes(source: Int, minutes: Int) {
+        preferences.edit().putInt(key(KEY_REFRESH, source), minutes).apply()
+    }
 
     /** The source that was playing last; falls back to the first one. */
     fun activeSource(): Int =
@@ -62,5 +71,6 @@ class SavedUrlStore(context: Context) {
         private const val KEY_EPG = "epg"
         private const val KEY_CHANNEL = "channel"
         private const val KEY_ACTIVE = "source"
+        private const val KEY_REFRESH = "refresh"
     }
 }
