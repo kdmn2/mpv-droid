@@ -52,6 +52,13 @@ class ChannelRecall(private val maxEntries: Int = 2) {
         recent.removeAll { !predicate(it) }
     }
 
+    /** Follows entries to their new positions; [move] returns null for a lost one. */
+    fun remap(move: (RecalledChannel) -> RecalledChannel?) {
+        val moved = recent.mapNotNull(move)
+        recent.clear()
+        recent.addAll(moved)
+    }
+
     fun clear() {
         recent.clear()
     }

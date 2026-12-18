@@ -38,6 +38,7 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.jdtech.mpv.MPVLib
+import dev.kdmn.mpvdroid.core.ChannelLabels
 import dev.kdmn.mpvdroid.core.BackRouting
 import dev.kdmn.mpvdroid.core.BrowserBackDestination
 import dev.kdmn.mpvdroid.core.CenterPressTracker
@@ -70,6 +71,7 @@ import dev.kdmn.mpvdroid.core.PlaybackStatus
 import dev.kdmn.mpvdroid.core.PlayerBackDestination
 import dev.kdmn.mpvdroid.core.PlaylistGroupMatcher
 import dev.kdmn.mpvdroid.core.PlaylistGroupMetadata
+import dev.kdmn.mpvdroid.core.PlaylistGroupParser
 import dev.kdmn.mpvdroid.core.RecalledChannel
 import dev.kdmn.mpvdroid.core.ReconnectPolicy
 import dev.kdmn.mpvdroid.core.SecondStreamTargets
@@ -191,6 +193,13 @@ class MainActivity : Activity(), MpvController.Listener {
     private val collapsedGroups = HashSet<Pair<Int, String?>>()
     private var favoritesCollapsed = false
     private var currentIndex = -1
+    private var playlistFetchedAt = 0L
+    private val playlistRefresher = object : Runnable {
+        override fun run() {
+            refreshPlaylist(PLAYLIST_STALE_MS)
+            uiHandler.postDelayed(this, PLAYLIST_REFRESH_MS)
+        }
+    }
     private var lastFocusedCanonical = 0
     private var currentUrl: String? = null
     private var streamLoaded = false
@@ -226,6 +235,10 @@ class MainActivity : Activity(), MpvController.Listener {
     private var pendingFailureMessage: Int? = null
     private var pendingEnded = false
     private var exitDialog: AlertDialog? = null
+    private var updateDialog: AlertDialog? = null
+    private var updater: AppUpdater? = null
+    private var updateCheckedAt = 0L
+    private val updateCheck = Runnable { checkForUpdate(asked = false) }
 
     private var lastDurationSeconds: Double? = null
     private var lastPositionSeconds: Double? = null
@@ -609,6 +622,12 @@ class MainActivity : Activity(), MpvController.Listener {
         }
         // The inset resumes only if it was actually playing before the stop.
         secondStream.resumeAfterLifecycle()
+        // Events may have come and gone while the app was in the background.
+        refreshPlaylist(PLAYLIST_STALE_MS)
+        uiHandler.removeCallbacks(updateCheck)
+        uiHandler.postDelayed(updateCheck, UPDATE_DELAY_MS)
+        uiHandler.removeCallbacks(playlistRefresher)
+        uiHandler.postDelayed(playlistRefresher, PLAYLIST_REFRESH_MS)
     }
 
     override fun onResume() {
@@ -618,6 +637,8 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     override fun onStop() {
+        uiHandler.removeCallbacks(playlistRefresher)
+        uiHandler.removeCallbacks(updateCheck)
         closeUploadScreen()
         // Panels are kept across a lifecycle stop; only their timers stop.
         // They are restored with the correct focus and ticker on resume.
@@ -657,6 +678,10 @@ class MainActivity : Activity(), MpvController.Listener {
         loadedSecondary = null
         exitDialog?.dismiss()
         exitDialog = null
+        updateDialog?.dismiss()
+        updateDialog = null
+        updater?.close()
+        updater = null
         uiHandler.removeCallbacksAndMessages(null)
         unregisterBackCallback()
         cancelGroupLoad()
@@ -1038,8 +1063,8 @@ class MainActivity : Activity(), MpvController.Listener {
      */
     private fun openAll(rebuild: Boolean = false) {
         if (!playerAvailable) return
-        val sources = (0 until SavedUrlStore.SOURCES).map { resolveSource(savedUrls.load(it)) }
-        val target = File(uploadDirectory, "all_${sources.joinToString("\n").hashCode()}.m3u")
+        val sources = allSources()
+        val target = allTarget(sources)
         val merger = sourceMerger ?: SourceMerger().also { sourceMerger = it }
         val generation = ++mergeGeneration
         useSource(SavedUrlStore.ALL)
@@ -1059,6 +1084,107 @@ class MainActivity : Activity(), MpvController.Listener {
                 showPlayerFailure(R.string.source_failed)
             }
         }
+    }
+
+    private fun allSources(): List<String> =
+        (0 until SavedUrlStore.SOURCES).map { resolveSource(savedUrls.load(it)) }
+
+    private fun allTarget(sources: List<String>): File =
+        File(uploadDirectory, "all_${sources.joinToString("\n").hashCode()}.m3u")
+
+    // --- App updates ---------------------------------------------------------
+
+    /** On its own it speaks up only when there is an update; [asked] always answers. */
+    private fun checkForUpdate(asked: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (!asked && updateCheckedAt > 0L && now - updateCheckedAt < UPDATE_INTERVAL_MS) return
+        updateCheckedAt = now
+        val current = updater ?: AppUpdater(applicationContext).also { updater = it }
+        current.check { result ->
+            if (destroyed || !activityVisible) return@check
+            when (result) {
+                is AppUpdater.Check.Available -> offerUpdate(current, result.release)
+                AppUpdater.Check.UpToDate -> if (asked) toast(R.string.update_none)
+                AppUpdater.Check.Failed -> if (asked) toast(R.string.update_failed)
+            }
+        }
+    }
+
+    private fun offerUpdate(current: AppUpdater, release: AppUpdater.Release) {
+        if (updateDialog?.isShowing == true) return
+        updateDialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.update_title, release.name))
+            .setMessage(R.string.update_message)
+            .setPositiveButton(R.string.update_now) { _, _ ->
+                toast(R.string.update_downloading)
+                current.install(release) { if (!destroyed) toast(R.string.update_failed) }
+            }
+            .setNegativeButton(R.string.update_later, null)
+            .show()
+        // A stray OK press from the remote must not start an install.
+        updateDialog?.getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
+    }
+
+    private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    // --- Quiet playlist refresh ---------------------------------------------
+
+    private fun canRefreshPlaylist(): Boolean =
+        playerAvailable && !destroyed && activityVisible && screen != Screen.URL &&
+            !secondaryBrowserMode && !secondStream.isActive() && !streamSwap.isSwapping &&
+            !reconnectPending && resumeUrl == null && resumeChannel == null &&
+            currentIndex in playlistUrls.indices
+
+    /**
+     * Fetches the channel list again behind the video, unless it was fetched
+     * less than [minAgeMs] ago. Playback is not interrupted.
+     */
+    private fun refreshPlaylist(minAgeMs: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - playlistFetchedAt < minAgeMs || !canRefreshPlaylist()) return
+        val url = currentUrl ?: return
+        val all = activeSource == SavedUrlStore.ALL
+        val sources = if (all) allSources() else listOf(resolveSource(savedUrls.load(activeSource)))
+        // A single stream is not a list of channels, so there is nothing to refresh.
+        if (!all && playlistUrls == sources) return
+        playlistFetchedAt = now
+        val target = if (all) allTarget(sources) else File(cacheDir, "refresh.m3u")
+        val merger = sourceMerger ?: SourceMerger().also { sourceMerger = it }
+        val generation = mergeGeneration
+        merger.merge(sources, target, keepExisting = true) { ok ->
+            if (ok && generation == mergeGeneration && url == currentUrl && canRefreshPlaylist()) {
+                applyRefreshedPlaylist(target, url)
+            }
+        }
+    }
+
+    private fun applyRefreshedPlaylist(file: File, url: String) {
+        val player = controller ?: return
+        val entries = runCatching {
+            PlaylistGroupParser.parse(file.readText(), file.path).entries
+        }.getOrNull() ?: return
+        if (entries.isEmpty()) return
+        val labels = entries.mapIndexed { index, it -> ChannelLabels.label(index, it.title, it.url) }
+        if (entries.map { it.url } == playlistUrls && labels == channels) return
+
+        fun idAt(index: Int) = player.readPlaylistEntryId(index)
+        val focusedId = idAt(lastFocusedCanonical)
+        val recalledIds = channelRecall.entries().associate { it.canonicalIndex to idAt(it.canonicalIndex) }
+        val index = player.syncPlaylist(file.path, currentIndex) ?: return
+        val positions = HashMap<Int, Int>()
+        for (position in 0 until player.readPlaylist().labels.size) {
+            idAt(position)?.let { positions[it] = position }
+        }
+        channelRecall.remap { entry ->
+            val id = entry.playlistId ?: recalledIds[entry.canonicalIndex]
+            positions[id]?.let { entry.copy(canonicalIndex = it) }
+        }
+        currentIndex = index
+        lastLoadedIndex = index
+        lastFocusedCanonical = positions[focusedId] ?: index
+        savedUrls.saveChannel(activeSource, index)
+        refreshChannels()
+        loadGroupMetadata(url, keepShown = true)
     }
 
     /** Changes source and returns to its last channel, or to [channelUrl]. */
@@ -1171,6 +1297,7 @@ class MainActivity : Activity(), MpvController.Listener {
         pendingSecondary = null
         loadedSecondary = null
         currentUrl = url
+        playlistFetchedAt = SystemClock.elapsedRealtime()
         channels = emptyList()
         playlistUrls = emptyList()
         groupAssignments = emptyList()
@@ -1879,6 +2006,7 @@ class MainActivity : Activity(), MpvController.Listener {
         hidePlayerControls()
         refreshChannels()
         showScreen(Screen.LIST)
+        refreshPlaylist(PLAYLIST_STALE_MS)
     }
 
     /**
@@ -1959,10 +2087,16 @@ class MainActivity : Activity(), MpvController.Listener {
 
     // --- Group metadata -----------------------------------------------------
 
-    private fun loadGroupMetadata(url: String) {
-        cancelGroupLoad()
-        groupMetadata = null
-        groupAssignments = emptyList()
+    private fun loadGroupMetadata(url: String, keepShown: Boolean = false) {
+        if (keepShown) {
+            // Groups and guide stay on screen until the new ones arrive.
+            groupGeneration++
+            groupLoader?.cancel()
+        } else {
+            cancelGroupLoad()
+            groupMetadata = null
+            groupAssignments = emptyList()
+        }
         groupLoadUrl = url
         val generation = groupGeneration
 
@@ -2476,6 +2610,12 @@ class MainActivity : Activity(), MpvController.Listener {
         rows.add(
             MenuRow(getString(R.string.menu_change_url)) {
                 changeUrl()
+            },
+        )
+        rows.add(
+            MenuRow(getString(R.string.menu_check_updates)) {
+                hideContextMenu()
+                checkForUpdate(asked = true)
             },
         )
         return rows
@@ -3471,6 +3611,10 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private companion object {
         const val SEEK_STEP_SECONDS = 10
+        const val PLAYLIST_STALE_MS = 60_000L
+        const val UPDATE_DELAY_MS = 15_000L
+        const val UPDATE_INTERVAL_MS = 6 * 60 * 60_000L
+        const val PLAYLIST_REFRESH_MS = 5 * 60_000L
         const val UPLOAD_PORT = 8080
         const val EPG_REFRESH_MS = 6 * 60 * 60 * 1000L
         const val SEEK_MAX = 1000

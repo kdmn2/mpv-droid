@@ -4,6 +4,10 @@ plugins {
     id("com.android.application")
 }
 
+// Every commit gets a higher build number, which is what the in-app updater compares.
+val buildNumber = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
+    .standardOutput.asText.get().trim().toInt()
+
 android {
     namespace = "dev.kdmn.mpvdroid"
     compileSdk = 37
@@ -15,8 +19,8 @@ android {
         applicationId = "dev.kdmn.mpvdroid"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.2.$buildNumber"
     }
 
     // "v2" is an experimental, side-by-side variant of the same sources. It

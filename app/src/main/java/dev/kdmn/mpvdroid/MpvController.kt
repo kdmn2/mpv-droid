@@ -18,6 +18,7 @@ import dev.kdmn.mpvdroid.core.PlaybackStatus
 import dev.kdmn.mpvdroid.core.PictureSettings
 import dev.kdmn.mpvdroid.core.PlayerProfile
 import dev.kdmn.mpvdroid.core.PlayerRole
+import dev.kdmn.mpvdroid.core.PlaylistSync
 import dev.kdmn.mpvdroid.core.TrackInfo
 import dev.kdmn.mpvdroid.core.TrackKind
 import dev.kdmn.mpvdroid.core.TrackListReader
@@ -78,6 +79,7 @@ class MpvController(
     private var endedNotified = false
     private var cachedCount = -1
     private var cachedLabels: List<String> = emptyList()
+    private val playlistChanged = Runnable { if (!released) listener.onPlaylistChanged() }
 
     /**
      * Direct output hands decoded frames to the screen without drawing them on
@@ -323,6 +325,40 @@ class MpvController(
         }
         armLoadWatchdog()
         return SelectionResult.STARTED
+    }
+
+    /**
+     * Brings the loaded playlist up to date with the M3U file at [path] without
+     * restarting playback. [current] is the playing entry; returns where it is
+     * afterwards, or null when the list could not be updated.
+     */
+    fun syncPlaylist(path: String, current: Int): Int? {
+        val library = mpv
+        if (!started || released || library == null) return null
+        fun entry(index: Int) = PlaylistSync.Entry(
+            library.getPropertyString("playlist/$index/filename") ?: "",
+            library.getPropertyString("playlist/$index/title") ?: "",
+        )
+
+        val count = library.getPropertyInt("playlist-count") ?: 0
+        val playing = library.getPropertyInt("playlist/$current/id") ?: return null
+        val old = List(count, ::entry)
+        library.command(arrayOf("loadlist", path, "append"))
+        val total = library.getPropertyInt("playlist-count") ?: 0
+        if (total <= count) return null
+        val newer = List(total - count) { entry(count + it) }
+        for (step in PlaylistSync.plan(old, newer, current)) {
+            when (step) {
+                is PlaylistSync.Step.Remove ->
+                    library.command(arrayOf("playlist-remove", step.index.toString()))
+                is PlaylistSync.Step.Move -> library.command(
+                    arrayOf("playlist-move", step.from.toString(), step.to.toString()),
+                )
+            }
+        }
+        cachedCount = -1
+        val size = library.getPropertyInt("playlist-count") ?: 0
+        return (0 until size).firstOrNull { library.getPropertyInt("playlist/$it/id") == playing }
     }
 
     fun readPlaylist(): PlaylistSnapshot {
@@ -733,11 +769,10 @@ class MpvController(
         // are not generation-filtered: dropping a playlist-count/pos snapshot
         // because a load/select happened in between could leave the UI showing
         // a stale playlist. The listener re-reads the live values anyway.
-        mainHandler.post {
-            if (released) return@post
-            if (property == "playlist-pos" || property == "playlist-count") {
-                listener.onPlaylistChanged()
-            }
+        if (property == "playlist-pos" || property == "playlist-count") {
+            // Editing the list raises many of these; one re-read covers them all.
+            mainHandler.removeCallbacks(playlistChanged)
+            mainHandler.post(playlistChanged)
         }
     }
 
