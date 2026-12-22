@@ -49,6 +49,11 @@
     <string name="upcoming_on">Upcoming games: shown</string>
     <string name="upcoming_off">Upcoming games: hidden</string>
     <string name="upcoming_applies_later">Takes effect the next time this playlist loads</string>
+    <string name="search_title">Search</string>
+    <string name="search_hint">Team or channel name</string>
+    <string name="search_go">Search</string>
+    <string name="search_clear">Clear</string>
+    <string name="search_results">“%1$s”: %2$d found</string>
     <string name="favorites">★ Favorites</string>
     <string name="favorite_elsewhere">%1$s  ·  %2$s</string>
     <string name="favorite_added">Added to favorites</string>

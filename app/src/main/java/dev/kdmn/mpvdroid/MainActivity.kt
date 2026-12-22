@@ -42,6 +42,7 @@ import dev.kdmn.mpvdroid.core.ChannelLabels
 import dev.kdmn.mpvdroid.core.BackRouting
 import dev.kdmn.mpvdroid.core.BridgeChannel
 import dev.kdmn.mpvdroid.core.BridgePlaylist
+import dev.kdmn.mpvdroid.core.ChannelSearch
 import dev.kdmn.mpvdroid.core.BridgeReason
 import dev.kdmn.mpvdroid.core.FollowedTeams
 import dev.kdmn.mpvdroid.core.ProgrammeLine
@@ -202,6 +203,8 @@ class MainActivity : Activity(), MpvController.Listener {
     private val collapsedGroups = HashSet<Pair<Int, String?>>()
     private var favoritesCollapsed = false
     private var followedCollapsed = false
+    private var searchQuery = ""
+    private lateinit var searchButton: Button
     private var bridge: BridgeClient? = null
     private var failureReasonToken = 0
     private var upcomingTapIndex = -1
@@ -587,6 +590,8 @@ class MainActivity : Activity(), MpvController.Listener {
         urlInputs = listOf(urlInput, findViewById(R.id.urlInput2))
         epgInputs = listOf(findViewById(R.id.epgInput), findViewById(R.id.epgInput2))
         sourceButton = findViewById(R.id.sourceButton)
+        searchButton = findViewById(R.id.searchButton)
+        searchButton.setOnClickListener { showSearch() }
         uploadButton = findViewById(R.id.uploadButton)
         transportEpg = findViewById(R.id.transportEpg)
         urlSettingsButton = findViewById(R.id.urlSettingsButton)
@@ -2009,8 +2014,9 @@ class MainActivity : Activity(), MpvController.Listener {
         groupAssignments = List(channels.size) { index -> channelEntries.getOrNull(index)?.group }
     }
 
-    private fun visibleChannelRows(): ChannelBrowserRows {
+    private fun visibleChannelRows(searching: Boolean = true): ChannelBrowserRows {
         val hiddenGroups = groupSettings.hiddenGroups()
+        val query = if (searching) searchQuery else ""
         val marked = favorites.mapNotNull { favorite ->
             val index = favorite.indexIn(playlistUrls, channels, activeSource)
             // The second-stream chooser can only offer what is loaded.
@@ -2028,12 +2034,53 @@ class MainActivity : Activity(), MpvController.Listener {
                     group !in hiddenGroups
                 }
             },
-        ).withFavorites(marked, favoritesCollapsed).withFollowed(
+            isChannelVisible = { query.isEmpty() || ChannelSearch.matches(channels[it], query) },
+        ).let { rows ->
+            // Results are a plain list; the favourites and followed groups would only repeat them.
+            if (query.isNotEmpty()) return@let rows
+            rows.withFavorites(marked, favoritesCollapsed).withFollowed(
             FollowedTeams.channels(channels, followedTeams)
                 .filter { index -> groupAssignments.getOrNull(index)?.let { it !in hiddenGroups } != false }
                 .map { ChannelBrowserRow.FollowedChannel(it, channels[it]) },
-            followedCollapsed,
-        )
+                followedCollapsed,
+            )
+        }
+    }
+
+    private fun showSearch() {
+        val input = EditText(this).apply {
+            setText(searchQuery)
+            setSelection(text.length)
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            hint = getString(R.string.search_hint)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.search_title)
+            .setView(input)
+            .setPositiveButton(R.string.search_go) { _, _ -> applySearch(input.text.toString()) }
+            .setNeutralButton(R.string.search_clear) { _, _ -> applySearch("") }
+            .setNegativeButton(R.string.update_later, null)
+            .create()
+        input.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_DONE) {
+                applySearch(input.text.toString())
+                dialog.dismiss()
+                true
+            } else {
+                false
+            }
+        }
+        dialog.show()
+        input.requestFocus()
+    }
+
+    private fun applySearch(text: String) {
+        searchQuery = text.trim()
+        applyChannelsToAdapter()
+        val first = browserRows.firstChannelDisplay() ?: 0
+        channelList.setSelection(first)
+        channelList.requestFocus()
     }
 
     private fun toggleFollowedGroup() {
@@ -2129,6 +2176,8 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun updateBrowserHeader() {
         listHeader.text = when {
             secondaryBrowserMode -> getString(R.string.second_stream_browser_header)
+            searchQuery.isNotEmpty() ->
+                getString(R.string.search_results, searchQuery, browserRows.channelCount)
             browserRows.isEmpty -> getString(R.string.channels_header)
             else -> getString(R.string.channels_header_count, browserRows.totalCount)
         }
@@ -2141,6 +2190,7 @@ class MainActivity : Activity(), MpvController.Listener {
             return
         }
         secondaryBrowserMode = false
+        searchQuery = ""
         refreshEpgIfStale()
         hidePlayerControls()
         refreshChannels()
@@ -2438,7 +2488,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun stepChannel(delta: Int) {
         if (destroyed || screen != Screen.PLAYER || streamSwap.isSwapping) return
-        val rows = visibleChannelRows()
+        val rows = visibleChannelRows(searching = false)
         val order = rows.rows.indices.mapNotNull(rows::canonicalAt)
         val target = ChannelStep.target(order, currentIndex, delta) ?: return
         selectChannel(target)

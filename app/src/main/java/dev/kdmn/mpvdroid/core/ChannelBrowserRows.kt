@@ -136,11 +136,21 @@ class ChannelBrowserRows private constructor(
  * - Hidden groups disappear entirely (header and channels); the canonical
  *   playlist is never reordered or mutated.
  */
+object ChannelSearch {
+    /** True when every word typed appears somewhere in [label], ignoring case. */
+    fun matches(label: String, query: String): Boolean {
+        val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
+        val text = label.lowercase()
+        return words.all { text.contains(it) }
+    }
+}
+
 object ChannelBrowserRowMapper {
     fun build(
         labels: List<String>,
         groups: List<String?>,
         isCollapsed: (String?) -> Boolean = { false },
+        isChannelVisible: (Int) -> Boolean = { true },
         isGroupVisible: (String?) -> Boolean,
     ): ChannelBrowserRows {
         if (labels.isEmpty()) return ChannelBrowserRows.EMPTY
@@ -153,7 +163,7 @@ object ChannelBrowserRowMapper {
             val group = groups.getOrNull(canonicalIndex)
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
-            if (!isGroupVisible(group)) continue
+            if (!isGroupVisible(group) || !isChannelVisible(canonicalIndex)) continue
             indicesByGroup.getOrPut(group) { ArrayList() }.add(canonicalIndex)
         }
 
