@@ -17,6 +17,11 @@ sealed interface ChannelBrowserRow {
             internal set
     }
 
+    /** Games of the teams the user follows, above everything else. */
+    data class FollowedHeader(val collapsed: Boolean, val size: Int) : ChannelBrowserRow
+
+    data class FollowedChannel(val canonicalIndex: Int, val label: String) : ChannelBrowserRow
+
     data class FavoritesHeader(val collapsed: Boolean, val size: Int) : ChannelBrowserRow
 
     /** A marked channel; [canonicalIndex] is null when another source has it. */
@@ -62,6 +67,7 @@ class ChannelBrowserRows private constructor(
         when (val row = rows.getOrNull(displayPosition)) {
             is ChannelBrowserRow.Channel -> row.canonicalIndex
             is ChannelBrowserRow.FavoriteChannel -> row.canonicalIndex
+            is ChannelBrowserRow.FollowedChannel -> row.canonicalIndex
             else -> null
         }
 
@@ -73,6 +79,17 @@ class ChannelBrowserRows private constructor(
         if (favorites.isEmpty()) return this
         val top = listOf(ChannelBrowserRow.FavoritesHeader(collapsed, favorites.size)) +
             if (collapsed) emptyList() else favorites
+        return ChannelBrowserRows(top + rows, canonicalToDisplay.mapValues { it.value + top.size })
+    }
+
+    /** The same rows below a group of followed teams' games. */
+    fun withFollowed(
+        followed: List<ChannelBrowserRow.FollowedChannel>,
+        collapsed: Boolean,
+    ): ChannelBrowserRows {
+        if (followed.isEmpty()) return this
+        val top = listOf(ChannelBrowserRow.FollowedHeader(collapsed, followed.size)) +
+            if (collapsed) emptyList() else followed
         return ChannelBrowserRows(top + rows, canonicalToDisplay.mapValues { it.value + top.size })
     }
 

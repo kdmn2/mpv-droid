@@ -50,4 +50,10 @@ class BackRoutingTest {
             BackRouting.fromBrowser(streamLoaded = true),
         )
     }
+
+    @Test
+    fun urlScreenOpenedFromAStreamReturnsToIt() {
+        assertEquals(UrlBackDestination.PLAYER, BackRouting.fromUrlScreen(streamLoaded = true))
+        assertEquals(UrlBackDestination.EXIT_APP, BackRouting.fromUrlScreen(streamLoaded = false))
+    }
 }

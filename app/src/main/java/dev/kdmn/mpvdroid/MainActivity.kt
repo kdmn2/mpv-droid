@@ -40,6 +40,9 @@ import android.window.OnBackInvokedDispatcher
 import dev.jdtech.mpv.MPVLib
 import dev.kdmn.mpvdroid.core.ChannelLabels
 import dev.kdmn.mpvdroid.core.BackRouting
+import dev.kdmn.mpvdroid.core.FollowedTeams
+import dev.kdmn.mpvdroid.core.ProgrammeLine
+import dev.kdmn.mpvdroid.core.UrlBackDestination
 import dev.kdmn.mpvdroid.core.BrowserBackDestination
 import dev.kdmn.mpvdroid.core.CenterPressTracker
 import dev.kdmn.mpvdroid.core.ChannelBrowserRow
@@ -194,6 +197,11 @@ class MainActivity : Activity(), MpvController.Listener {
     /** Folded groups per source; forgotten when the app closes. */
     private val collapsedGroups = HashSet<Pair<Int, String?>>()
     private var favoritesCollapsed = false
+    private var followedCollapsed = false
+    private var upcomingTapIndex = -1
+    private var upcomingTapAt = 0L
+    private lateinit var followedStore: FollowedTeamsStore
+    private var followedTeams: Set<String> = emptySet()
     private var currentIndex = -1
     private var playlistFetchedAt = 0L
     private val playlistRefresher = object : Runnable {
@@ -218,7 +226,7 @@ class MainActivity : Activity(), MpvController.Listener {
     private var groupGeneration = 0
     private var groupLoader: PlaylistGroupLoader? = null
 
-    private enum class MenuLevel { MAIN, CATEGORY, SECOND_STREAM }
+    private enum class MenuLevel { MAIN, CATEGORY, SECOND_STREAM, TEAMS }
 
     private enum class SettingsReturn { URL, TRANSPORT, MENU, BROWSER }
 
@@ -380,6 +388,8 @@ class MainActivity : Activity(), MpvController.Listener {
         display = displayStore.load()
         behaviorSettings = BehaviorSettingsStore(this)
         groupSettings = GroupSettingsStore(this)
+        followedStore = FollowedTeamsStore(this)
+        followedTeams = followedStore.load()
         pictureStore = PictureSettingsStore(this)
         currentPicture = pictureStore.load()
 
@@ -391,6 +401,8 @@ class MainActivity : Activity(), MpvController.Listener {
                 is ChannelBrowserRow.Channel -> onBrowserChannelChosen(row.canonicalIndex)
                 is ChannelBrowserRow.GroupHeader -> toggleGroup(row.group)
                 is ChannelBrowserRow.FavoritesHeader -> toggleFavoritesGroup()
+                is ChannelBrowserRow.FollowedHeader -> toggleFollowedGroup()
+                is ChannelBrowserRow.FollowedChannel -> onBrowserChannelChosen(row.canonicalIndex)
                 is ChannelBrowserRow.FavoriteChannel -> chooseFavorite(row)
                 null -> Unit
             }
@@ -440,7 +452,7 @@ class MainActivity : Activity(), MpvController.Listener {
         openButton2.setOnClickListener { openUrl(1) }
         uploadButton.setOnClickListener { showUploadScreen() }
         sourceButton.setOnClickListener { switchSource() }
-        channelAdapter.programme = { index -> nowNext(index)?.now?.title }
+        channelAdapter.programme = ::programmeText
         urlSettingsButton.setOnClickListener { openSettings(SettingsReturn.URL) }
         retryButton.setOnClickListener { retryCurrent() }
         editButton.setOnClickListener { editUrl() }
@@ -736,7 +748,7 @@ class MainActivity : Activity(), MpvController.Listener {
                 when (menuLevel) {
                     MenuLevel.CATEGORY ->
                         if (menuOpenedFromBar) dismissTrackMenu() else showMenuMain()
-                    MenuLevel.SECOND_STREAM -> showMenuMain()
+                    MenuLevel.SECOND_STREAM, MenuLevel.TEAMS -> showMenuMain()
                     MenuLevel.MAIN -> dismissTrackMenu()
                 }
                 return
@@ -766,7 +778,14 @@ class MainActivity : Activity(), MpvController.Listener {
                     BrowserBackDestination.URL_SCREEN -> showScreen(Screen.URL)
                 }
             }
-            Screen.URL -> finish()
+            Screen.URL -> when (BackRouting.fromUrlScreen(streamLoaded)) {
+                UrlBackDestination.PLAYER -> {
+                    hideKeyboard()
+                    showScreen(Screen.PLAYER)
+                    controller?.play()
+                }
+                UrlBackDestination.EXIT_APP -> finish()
+            }
         }
     }
 
@@ -1200,6 +1219,7 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun applyRefreshedPlaylist(file: File, url: String) {
         val player = controller ?: return
+        val before = channels.toHashSet()
         val entries = runCatching {
             PlaylistGroupParser.parse(file.readText(), file.path).entries
         }.getOrNull() ?: return
@@ -1225,6 +1245,10 @@ class MainActivity : Activity(), MpvController.Listener {
         savedUrls.saveChannel(activeSource, index)
         refreshChannels()
         loadGroupMetadata(url, keepShown = true)
+        FollowedTeams.channels(channels, followedTeams)
+            .map { channels[it] }
+            .firstOrNull { it !in before }
+            ?.let { Toast.makeText(this, getString(R.string.team_live, it), Toast.LENGTH_LONG).show() }
     }
 
     /** Changes source and returns to its last channel, or to [channelUrl]. */
@@ -1941,7 +1965,18 @@ class MainActivity : Activity(), MpvController.Listener {
                     group !in hiddenGroups
                 }
             },
-        ).withFavorites(marked, favoritesCollapsed)
+        ).withFavorites(marked, favoritesCollapsed).withFollowed(
+            FollowedTeams.channels(channels, followedTeams)
+                .filter { index -> groupAssignments.getOrNull(index)?.let { it !in hiddenGroups } != false }
+                .map { ChannelBrowserRow.FollowedChannel(it, channels[it]) },
+            followedCollapsed,
+        )
+    }
+
+    private fun toggleFollowedGroup() {
+        followedCollapsed = !followedCollapsed
+        applyChannelsToAdapter()
+        channelList.setSelection(0)
     }
 
     private fun toggleFavoritesGroup() {
@@ -2075,6 +2110,22 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun onBrowserChannelChosen(canonicalIndex: Int) {
+        // A game that has not begun cannot play yet; a second press tries anyway.
+        val upcoming = channelProgramme(canonicalIndex) as? ProgrammeLine.Upcoming
+        val now = SystemClock.elapsedRealtime()
+        if (upcoming != null && !(upcomingTapIndex == canonicalIndex && now - upcomingTapAt < 4_000L)) {
+            upcomingTapIndex = canonicalIndex
+            upcomingTapAt = now
+            Toast.makeText(
+                this,
+                getString(
+                    R.string.upcoming_not_yet,
+                    android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(upcoming.start)),
+                ),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
         if (secondaryBrowserMode) {
             chooseSecondaryChannel(canonicalIndex)
         } else {
@@ -2208,6 +2259,29 @@ class MainActivity : Activity(), MpvController.Listener {
         if (epgLoadedAt > 0L && SystemClock.elapsedRealtime() - epgLoadedAt > EPG_REFRESH_MS) {
             loadEpg()
         }
+    }
+
+    private fun channelProgramme(index: Int): ProgrammeLine? {
+        val label = channels.getOrNull(index) ?: return null
+        return ProgrammeLine.describe(label, nowNext(index), System.currentTimeMillis())
+    }
+
+    /** The second line of a channel: what is on, how long a game has run, or when it starts. */
+    private fun programmeText(index: Int): String? = when (val line = channelProgramme(index)) {
+        is ProgrammeLine.Title -> line.text
+        is ProgrammeLine.Started -> getString(R.string.programme_started, duration(line.minutes))
+        is ProgrammeLine.Upcoming -> getString(
+            R.string.programme_starts,
+            android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(line.start)),
+            duration(line.minutesUntil),
+        )
+        null -> null
+    }
+
+    private fun duration(minutes: Int): String = when {
+        minutes < 60 -> getString(R.string.duration_minutes, minutes)
+        minutes < 24 * 60 -> getString(R.string.duration_hours, minutes / 60, minutes % 60)
+        else -> getString(R.string.duration_days, minutes / (24 * 60))
     }
 
     private fun nowNext(index: Int): NowNext? {
@@ -2539,6 +2613,32 @@ class MainActivity : Activity(), MpvController.Listener {
         populateMenu(categoryMenuRows(kind), selectedCategoryIndex(kind))
     }
 
+    private fun showMenuTeams(selection: Int = 0) {
+        menuLevel = MenuLevel.TEAMS
+        contextTitle.setText(R.string.teams_title)
+        populateMenu(teamMenuRows(), selection)
+    }
+
+    /** The sides of the playing game, then every team already followed, each one a switch. */
+    private fun teamMenuRows(): List<MenuRow> {
+        val playing = channels.getOrNull(currentIndex)?.let(FollowedTeams::teamsIn).orEmpty()
+        val all = (playing + followedTeams).distinctBy { it.lowercase() }
+        if (all.isEmpty()) return listOf(MenuRow(getString(R.string.teams_none), null))
+        return all.mapIndexed { index, team ->
+            val on = followedTeams.any { it.equals(team, ignoreCase = true) }
+            MenuRow(getString(if (on) R.string.team_following else R.string.team_not_following, team)) {
+                followedTeams = if (on) {
+                    followedTeams.filterNot { it.equals(team, ignoreCase = true) }.toSet()
+                } else {
+                    followedTeams + team
+                }
+                if (!followedStore.save(followedTeams)) toast(R.string.settings_save_failed)
+                applyChannelsToAdapter()
+                showMenuTeams(index)
+            }
+        }
+    }
+
     private fun showMenuSecondStream() {
         menuLevel = MenuLevel.SECOND_STREAM
         contextTitle.setText(R.string.second_stream_title)
@@ -2617,6 +2717,11 @@ class MainActivity : Activity(), MpvController.Listener {
             )
         }
         rows.add(MenuRow(getString(R.string.menu_reload_playlist)) { reloadPlaylist() })
+        rows.add(
+            MenuRow(
+                getString(R.string.menu_row_format, getString(R.string.menu_teams), followedTeams.size.toString()),
+            ) { showMenuTeams() },
+        )
         if (hasTwoSources()) {
             val other = getString(R.string.source_switch, sourceName(nextSource()))
             rows.add(MenuRow(other) { switchSource() })

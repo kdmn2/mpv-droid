@@ -17,7 +17,16 @@ enum class BrowserBackDestination {
     URL_SCREEN,
 }
 
+enum class UrlBackDestination {
+    PLAYER,
+    EXIT_APP,
+}
+
 object BackRouting {
+    /** The address screen was opened from a playing stream, so Back returns to it. */
+    fun fromUrlScreen(streamLoaded: Boolean): UrlBackDestination =
+        if (streamLoaded) UrlBackDestination.PLAYER else UrlBackDestination.EXIT_APP
+
     /** A loaded stream leaves through an explicit exit confirmation. */
     fun fromPlayer(streamLoaded: Boolean): PlayerBackDestination =
         if (streamLoaded) {

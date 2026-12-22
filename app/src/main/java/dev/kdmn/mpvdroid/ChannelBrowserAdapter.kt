@@ -59,7 +59,8 @@ class ChannelBrowserAdapter(
 
     override fun getItemViewType(position: Int): Int =
         if (rows.rowAt(position) is ChannelBrowserRow.GroupHeader ||
-            rows.rowAt(position) is ChannelBrowserRow.FavoritesHeader
+            rows.rowAt(position) is ChannelBrowserRow.FavoritesHeader ||
+            rows.rowAt(position) is ChannelBrowserRow.FollowedHeader
         ) {
             VIEW_TYPE_HEADER
         } else {
@@ -88,6 +89,15 @@ class ChannelBrowserAdapter(
                 view.minimumHeight = 0
                 view.setPadding(view.paddingLeft, dp(style.spacing.rowPaddingDp * 2), view.paddingRight, dp(2))
             }
+            is ChannelBrowserRow.FollowedHeader -> {
+                val name = context.getString(R.string.followed_teams)
+                title.text = if (row.collapsed) "▸  $name  (${row.size})" else "▾  $name"
+                view.minimumHeight = 0
+                view.setPadding(view.paddingLeft, dp(style.spacing.rowPaddingDp * 2), view.paddingRight, dp(2))
+            }
+            is ChannelBrowserRow.FollowedChannel -> bindChannel(
+                view, title, detail, row.canonicalIndex, row.label, false,
+            )
             is ChannelBrowserRow.FavoritesHeader -> {
                 val name = context.getString(R.string.favorites)
                 title.text = if (row.collapsed) "▸  $name  (${row.size})" else "▾  $name"
