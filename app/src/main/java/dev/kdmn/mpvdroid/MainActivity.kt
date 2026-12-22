@@ -203,6 +203,7 @@ class MainActivity : Activity(), MpvController.Listener {
     private val collapsedGroups = HashSet<Pair<Int, String?>>()
     private var favoritesCollapsed = false
     private var followedCollapsed = false
+    private var savedListSaved = false
     private var searchQuery = ""
     private lateinit var searchButton: Button
     private var bridge: BridgeClient? = null
@@ -1427,6 +1428,7 @@ class MainActivity : Activity(), MpvController.Listener {
         loadedSecondary = null
         currentUrl = url
         playlistFetchedAt = SystemClock.elapsedRealtime()
+        savedListSaved = false
         channels = emptyList()
         playlistUrls = emptyList()
         groupAssignments = emptyList()
@@ -1467,7 +1469,13 @@ class MainActivity : Activity(), MpvController.Listener {
         val channelUrl = playlistUrls.getOrNull(currentIndex) ?: resumeUrl
         val channel = currentIndex.takeIf { it >= 0 } ?: resumeChannel
         hideContextMenu()
-        if (viaFile(activeSource)) openCombined(activeSource, rebuild = true) else startPlayback(url)
+        if (viaFile(activeSource)) {
+            openCombined(activeSource, rebuild = true)
+        } else if (url == savedListFile(activeSource).path) {
+            startPlayback(sourceAddress(activeSource))
+        } else {
+            startPlayback(url)
+        }
         resumeUrl = channelUrl
         resumeChannel = channel
     }
@@ -2372,6 +2380,28 @@ class MainActivity : Activity(), MpvController.Listener {
         if (epgLoadedAt > 0L && SystemClock.elapsedRealtime() - epgLoadedAt > EPG_REFRESH_MS) {
             loadEpg()
         }
+    }
+
+    private fun savedListFile(source: Int) = File(cacheDir, "lastgood_$source.m3u")
+
+    /** Keeps a copy of a playlist that loaded, to show if the provider cannot be reached later. */
+    private fun saveListCopy() {
+        val source = activeSource
+        if (savedListSaved || source == SavedUrlStore.ALL || viaFile(source) || playlistUrls.size <= 1) return
+        savedListSaved = true
+        val merger = sourceMerger ?: SourceMerger().also { sourceMerger = it }
+        merger.merge(listOf(sourceAddress(source)), savedListFile(source), keepExisting = true) {}
+    }
+
+    /** When a source cannot be loaded, shows the copy saved earlier. True if it started. */
+    private fun useSavedList(): Boolean {
+        val source = activeSource
+        val saved = savedListFile(source)
+        if (channels.isNotEmpty() || source == SavedUrlStore.ALL || viaFile(source)) return false
+        if (!saved.isFile || currentUrl == saved.path) return false
+        toast(R.string.using_saved_list)
+        startPlayback(saved.path)
+        return true
     }
 
     private fun channelProgramme(index: Int): ProgrammeLine? {
@@ -3827,6 +3857,7 @@ class MainActivity : Activity(), MpvController.Listener {
         // the first playlist entry never enters the recall history.
         if (resumeRememberedChannel()) return
         streamLoaded = true
+        saveListCopy()
         savedUrls.saveChannel(activeSource, currentIndex)
         lastLoadedIndex = currentIndex
         reconnectPolicy.onLoaded(SystemClock.elapsedRealtime())
@@ -3859,6 +3890,7 @@ class MainActivity : Activity(), MpvController.Listener {
             -> R.string.source_failed
             else -> R.string.playback_failed
         }
+        if (message == R.string.source_failed && useSavedList()) return
         // A broken first entry must not keep a reload from the wanted channel.
         if (resumeUrl != null || resumeChannel != null) {
             refreshChannels()

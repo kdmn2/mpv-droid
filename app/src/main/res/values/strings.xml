@@ -55,6 +55,7 @@
     <string name="search_clear">Clear</string>
     <string name="search_results">“%1$s”: %2$d found</string>
     <string name="subtitles_need_standard">Subtitles are drawn with standard video output until you turn them off</string>
+    <string name="using_saved_list">The playlist could not be reached. Showing the saved copy</string>
     <string name="favorites">★ Favorites</string>
     <string name="favorite_elsewhere">%1$s  ·  %2$s</string>
     <string name="favorite_added">Added to favorites</string>
