@@ -5,6 +5,9 @@ A deliberately small Android TV wrapper around
 one source URL, plays it with libmpv, and leaves playlist/HLS handling to mpv
 and FFmpeg.
 
+A small mpv script for watching stream-bridge games on a Linux desktop is in
+[linux/](linux/README.md).
+
 > **Status: implemented and built; latest `v2` artifact not installed; runtime
 > unverified.** The latest combined stable + `v2` run passed
 > `./gradlew :app:testV2UnitTest :app:lintV2 :app:assembleV2 :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon`
