@@ -38,7 +38,8 @@ end""")
 
 
 mp = lua.table_from({
-    "get_script_directory": lambda: script_dir,
+    "get_script_directory": lambda: None,
+    "get_script_file": lambda: os.path.join(script_dir, "main.lua"),
     "create_osd_overlay": lambda kind: make_overlay(shown.append),
     "command_native": lambda spec: "/tmp/mpv-bridge-test-teams.txt",
     "command_native_async": command_native_async,

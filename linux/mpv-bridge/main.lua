@@ -10,7 +10,13 @@ local mp = require("mp")
 local utils = require("mp.utils")
 local options = require("mp.options")
 
-package.path = (mp.get_script_directory() or ".") .. "/?.lua;" .. package.path
+-- mpv gives a folder only for directory scripts, so fall back to the file's own path.
+local script_dir = mp.get_script_directory()
+if not script_dir then
+    local file = mp.get_script_file and mp.get_script_file() or debug.getinfo(1, "S").source:gsub("^@", "")
+    script_dir = file:match("^(.*)/[^/]*$") or "."
+end
+package.path = script_dir .. "/?.lua;" .. package.path
 local core = require("core")
 
 local opts = {
