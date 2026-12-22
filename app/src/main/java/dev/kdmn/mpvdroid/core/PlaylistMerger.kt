@@ -9,7 +9,8 @@ object PlaylistMerger {
     /** Header lines remembering the guide each playlist named. */
     const val EPG_PREFIX = "#MPVDROID-EPG-"
 
-    data class Source(val index: Int, val text: String, val baseUrl: String)
+    /** With [dedupe], only the first entry of each name is kept: the bridge lists a game once per feed. */
+    data class Source(val index: Int, val text: String, val baseUrl: String, val dedupe: Boolean = false)
 
     /** Null when no source had anything playable. */
     fun merge(sources: List<Source>): String? {
@@ -28,12 +29,18 @@ object PlaylistMerger {
             val parsed = PlaylistGroupParser.parse(text, source.baseUrl)
             parsed.epgUrl?.let { header.append("$EPG_PREFIX${source.index}:$it\n") }
             var next = 0
+            val seen = HashSet<String>()
             val options = ArrayList<String>()
             for (line in lines) {
                 if (line.startsWith("#EXTVLCOPT", true) || line.startsWith("#KODIPROP", true)) {
                     options.add(line)
                 } else if (line.isNotEmpty() && !line.startsWith("#")) {
                     val entry = parsed.entries.getOrNull(next++) ?: break
+                    val name = (entry.title ?: entry.tvgName).orEmpty().trim().lowercase()
+                    if (source.dedupe && name.isNotEmpty() && !seen.add(name)) {
+                        options.clear()
+                        continue
+                    }
                     body.append("#EXTINF:-1")
                     attribute(body, "tvg-id", entry.tvgId)
                     attribute(body, "tvg-name", entry.tvgName)

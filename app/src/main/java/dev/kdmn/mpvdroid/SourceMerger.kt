@@ -23,12 +23,21 @@ class SourceMerger {
      * be read is left out. When [keepExisting] is set, [target] is only replaced
      * if every source was read, so a passing failure does not shrink the list.
      */
-    fun merge(sources: List<String>, target: File, keepExisting: Boolean, done: (Boolean) -> Unit) {
+    fun merge(
+        sources: List<String>,
+        target: File,
+        keepExisting: Boolean,
+        dedupe: Set<Int> = emptySet(),
+        firstIndex: Int = 0,
+        done: (Boolean) -> Unit,
+    ) {
         if (executor.isShutdown) return
         executor.execute {
             val ok = runCatching {
                 val read = sources.mapIndexedNotNull { index, source ->
-                    runCatching { PlaylistMerger.Source(index, read(source), source) }.getOrNull()
+                    runCatching {
+                        PlaylistMerger.Source(firstIndex + index, read(source), source, (firstIndex + index) in dedupe)
+                    }.getOrNull()
                 }
                 if (keepExisting && read.size < sources.size) return@runCatching false
                 val text = PlaylistMerger.merge(read) ?: return@runCatching false

@@ -40,6 +40,9 @@ import android.window.OnBackInvokedDispatcher
 import dev.jdtech.mpv.MPVLib
 import dev.kdmn.mpvdroid.core.ChannelLabels
 import dev.kdmn.mpvdroid.core.BackRouting
+import dev.kdmn.mpvdroid.core.BridgeChannel
+import dev.kdmn.mpvdroid.core.BridgePlaylist
+import dev.kdmn.mpvdroid.core.BridgeReason
 import dev.kdmn.mpvdroid.core.FollowedTeams
 import dev.kdmn.mpvdroid.core.ProgrammeLine
 import dev.kdmn.mpvdroid.core.UrlBackDestination
@@ -118,6 +121,7 @@ class MainActivity : Activity(), MpvController.Listener {
     private lateinit var openButton: Button
     private lateinit var openButton2: Button
     private lateinit var refreshButtons: List<Button>
+    private lateinit var upcomingButtons: List<Button>
     private lateinit var urlInputs: List<EditText>
     private lateinit var epgInputs: List<EditText>
     private lateinit var sourceButton: Button
@@ -198,6 +202,8 @@ class MainActivity : Activity(), MpvController.Listener {
     private val collapsedGroups = HashSet<Pair<Int, String?>>()
     private var favoritesCollapsed = false
     private var followedCollapsed = false
+    private var bridge: BridgeClient? = null
+    private var failureReasonToken = 0
     private var upcomingTapIndex = -1
     private var upcomingTapAt = 0L
     private lateinit var followedStore: FollowedTeamsStore
@@ -426,6 +432,17 @@ class MainActivity : Activity(), MpvController.Listener {
 
         activeSource = savedUrls.activeSource()
         for (source in 0 until SavedUrlStore.SOURCES) {
+            upcomingButtons[source].setOnClickListener {
+                savedUrls.saveUpcoming(source, !savedUrls.loadUpcoming(source))
+                showUpcomingButton(source)
+                toast(R.string.upcoming_applies_later)
+            }
+            urlInputs[source].addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) = showUpcomingButton(source)
+            })
+            showUpcomingButton(source)
             refreshButtons[source].text = refreshLabel(savedUrls.loadRefreshMinutes(source))
             refreshButtons[source].setOnClickListener {
                 val minutes = RefreshInterval.next(savedUrls.loadRefreshMinutes(source))
@@ -537,7 +554,7 @@ class MainActivity : Activity(), MpvController.Listener {
             (activeSource == SavedUrlStore.ALL || savedUrls.load(activeSource).isNotBlank())
         ) {
             resumeChannel = savedUrls.loadChannel(activeSource)
-            if (activeSource == SavedUrlStore.ALL) openAll() else openUrl(activeSource)
+            if (viaFile(activeSource)) openCombined(activeSource) else openUrl(activeSource)
         }
     }
 
@@ -566,6 +583,7 @@ class MainActivity : Activity(), MpvController.Listener {
         openButton = findViewById(R.id.openButton)
         openButton2 = findViewById(R.id.openButton2)
         refreshButtons = listOf(findViewById(R.id.refreshButton), findViewById(R.id.refreshButton2))
+        upcomingButtons = listOf(findViewById(R.id.upcomingButton), findViewById(R.id.upcomingButton2))
         urlInputs = listOf(urlInput, findViewById(R.id.urlInput2))
         epgInputs = listOf(findViewById(R.id.epgInput), findViewById(R.id.epgInput2))
         sourceButton = findViewById(R.id.sourceButton)
@@ -705,6 +723,8 @@ class MainActivity : Activity(), MpvController.Listener {
         updateDialog = null
         updater?.close()
         updater = null
+        bridge?.close()
+        bridge = null
         uiHandler.removeCallbacksAndMessages(null)
         unregisterBackCallback()
         cancelGroupLoad()
@@ -1082,30 +1102,36 @@ class MainActivity : Activity(), MpvController.Listener {
 
         urlError.visibility = View.GONE
         if (source != activeSource) resumeChannel = savedUrls.loadChannel(source)
+        if (viaFile(source)) return openCombined(source, rebuild = true)
         useSource(source)
         mergeGeneration++
-        startPlayback(resolveSource(urls[source]))
+        startPlayback(sourceAddress(source, urls[source]))
     }
 
     /**
      * Plays the combined list. A list built earlier is used at once and rebuilt
      * behind it for next time; otherwise the splash shows while it is built.
      */
-    private fun openAll(rebuild: Boolean = false) {
+    private fun openAll(rebuild: Boolean = false) = openCombined(SavedUrlStore.ALL, rebuild)
+
+    /** [source] is ALL, or one source that is read through a merged file. */
+    private fun openCombined(source: Int, rebuild: Boolean = false) {
         if (!playerAvailable) return
-        val sources = allSources()
-        val target = allTarget(sources)
+        val all = source == SavedUrlStore.ALL
+        val sources = if (all) allSources() else listOf(sourceAddress(source))
+        val first = if (all) 0 else source
+        val target = mergedTarget(source)
         val merger = sourceMerger ?: SourceMerger().also { sourceMerger = it }
         val generation = ++mergeGeneration
-        useSource(SavedUrlStore.ALL)
+        useSource(source)
         if (target.isFile && !rebuild) {
             startPlayback(target.path)
-            merger.merge(sources, target, keepExisting = true) {}
+            merger.merge(sources, target, keepExisting = true, dedupe = dedupeSet(), firstIndex = first) {}
             return
         }
         showScreen(Screen.PLAYER)
         showPlayerLoading(R.string.loading_stream)
-        merger.merge(sources, target, keepExisting = false) { ok ->
+        merger.merge(sources, target, keepExisting = false, dedupe = dedupeSet(), firstIndex = first) { ok ->
             if (destroyed || generation != mergeGeneration) return@merge
             if (ok || target.isFile) {
                 startPlayback(target.path)
@@ -1116,8 +1142,26 @@ class MainActivity : Activity(), MpvController.Listener {
         }
     }
 
+    /** Where a source is read from: its saved address, or the bridge's guide version of it. */
+    private fun sourceAddress(source: Int, value: String = savedUrls.load(source)): String {
+        val resolved = resolveSource(value)
+        return if (savedUrls.loadUpcoming(source)) BridgePlaylist.guideUrl(resolved) else resolved
+    }
+
+    /** A source with upcoming games goes through a merged file so duplicate feeds collapse. */
+    private fun viaFile(source: Int): Boolean =
+        source == SavedUrlStore.ALL || (savedUrls.loadUpcoming(source) &&
+            BridgePlaylist.isBridgePlaylist(savedUrls.load(source)))
+
+    private fun dedupeSet(): Set<Int> =
+        (0 until SavedUrlStore.SOURCES).filterTo(HashSet()) { viaFile(it) && it != SavedUrlStore.ALL }
+
     private fun allSources(): List<String> =
-        (0 until SavedUrlStore.SOURCES).map { resolveSource(savedUrls.load(it)) }
+        (0 until SavedUrlStore.SOURCES).map { sourceAddress(it) }
+
+    private fun mergedTarget(source: Int): File =
+        if (source == SavedUrlStore.ALL) allTarget(allSources())
+        else File(uploadDirectory, "src${source}_${sourceAddress(source).hashCode()}.m3u")
 
     private fun allTarget(sources: List<String>): File =
         File(uploadDirectory, "all_${sources.joinToString("\n").hashCode()}.m3u")
@@ -1181,6 +1225,17 @@ class MainActivity : Activity(), MpvController.Listener {
         if (interval > 0) uiHandler.postDelayed(playlistRefresher, interval)
     }
 
+    /** Only a stream-bridge playlist has an upcoming-games version, so only it gets the switch. */
+    private fun showUpcomingButton(source: Int) {
+        val button = upcomingButtons[source]
+        val bridge = BridgePlaylist.isBridgePlaylist(urlInputs[source].text?.toString().orEmpty())
+        button.visibility = if (bridge) View.VISIBLE else View.GONE
+        button.setText(if (savedUrls.loadUpcoming(source)) R.string.upcoming_on else R.string.upcoming_off)
+        refreshButtons[source].nextFocusDownId = if (bridge) button.id else
+            if (source == 0) R.id.openButton else R.id.openButton2
+        (if (source == 0) openButton else openButton2).nextFocusUpId = if (bridge) button.id else refreshButtons[source].id
+    }
+
     private fun refreshLabel(minutes: Int): String = when {
         minutes == 0 -> getString(R.string.refresh_off)
         minutes == 60 -> getString(R.string.refresh_hour)
@@ -1203,14 +1258,18 @@ class MainActivity : Activity(), MpvController.Listener {
         if (now - playlistFetchedAt < minAgeMs || !canRefreshPlaylist()) return
         val url = currentUrl ?: return
         val all = activeSource == SavedUrlStore.ALL
-        val sources = if (all) allSources() else listOf(resolveSource(savedUrls.load(activeSource)))
+        val merged = viaFile(activeSource)
+        val sources = if (all) allSources() else listOf(sourceAddress(activeSource))
         // A single stream is not a list of channels, so there is nothing to refresh.
-        if (!all && playlistUrls == sources) return
+        if (!merged && playlistUrls == sources) return
         playlistFetchedAt = now
-        val target = if (all) allTarget(sources) else File(cacheDir, "refresh.m3u")
+        val target = if (merged) mergedTarget(activeSource) else File(cacheDir, "refresh.m3u")
         val merger = sourceMerger ?: SourceMerger().also { sourceMerger = it }
         val generation = mergeGeneration
-        merger.merge(sources, target, keepExisting = true) { ok ->
+        merger.merge(
+            sources, target, keepExisting = true, dedupe = dedupeSet(),
+            firstIndex = if (all) 0 else activeSource,
+        ) { ok ->
             if (ok && generation == mergeGeneration && url == currentUrl && canRefreshPlaylist()) {
                 applyRefreshedPlaylist(target, url)
             }
@@ -1256,12 +1315,12 @@ class MainActivity : Activity(), MpvController.Listener {
         hideContextMenu()
         resumeUrl = channelUrl
         resumeChannel = savedUrls.loadChannel(source)
-        if (source == SavedUrlStore.ALL) {
-            openAll()
+        if (viaFile(source)) {
+            openCombined(source)
         } else {
             useSource(source)
             mergeGeneration++
-            startPlayback(resolveSource(savedUrls.load(source)))
+            startPlayback(sourceAddress(source))
         }
     }
 
@@ -1403,7 +1462,7 @@ class MainActivity : Activity(), MpvController.Listener {
         val channelUrl = playlistUrls.getOrNull(currentIndex) ?: resumeUrl
         val channel = currentIndex.takeIf { it >= 0 } ?: resumeChannel
         hideContextMenu()
-        if (activeSource == SavedUrlStore.ALL) openAll(rebuild = true) else startPlayback(url)
+        if (viaFile(activeSource)) openCombined(activeSource, rebuild = true) else startPlayback(url)
         resumeUrl = channelUrl
         resumeChannel = channel
     }
@@ -1435,8 +1494,12 @@ class MainActivity : Activity(), MpvController.Listener {
         clearPendingPlaybackState()
         playerOverlay.visibility = View.GONE
         channelSpinner.visibility = View.VISIBLE
-        channelBanner.text = getString(R.string.reconnecting, reconnectPolicy.attempt)
+        val reconnecting = getString(R.string.reconnecting, reconnectPolicy.attempt)
+        channelBanner.text = reconnecting
         channelBanner.visibility = View.VISIBLE
+        explainFailure { reason ->
+            if (reconnectPending) channelBanner.text = "$reconnecting\n$reason"
+        }
         uiHandler.removeCallbacks(bannerHider)
         uiHandler.removeCallbacks(reconnect)
         uiHandler.postDelayed(reconnect, delay)
@@ -2237,7 +2300,7 @@ class MainActivity : Activity(), MpvController.Listener {
             val saved = savedUrls.loadEpg(source)
             val url = when {
                 saved.isNotBlank() -> resolveSource(saved)
-                all && merged != null -> runCatching {
+                viaFile(activeSource) && merged != null -> runCatching {
                     File(merged).useLines { PlaylistMerger.epgUrl(it, source) }
                 }.getOrNull().orEmpty()
                 else -> metadata.epgUrl.orEmpty()
@@ -2388,11 +2451,58 @@ class MainActivity : Activity(), MpvController.Listener {
         channelSpinner.visibility = View.GONE
         playerProgress.visibility = View.GONE
         playerMessage.setText(messageRes)
+        explainFailure { reason ->
+            if (screen == Screen.PLAYER && retryButton.visibility == View.VISIBLE) {
+                playerMessage.text = "${getString(messageRes)}\n$reason"
+            }
+        }
         retryButton.setText(R.string.retry)
         retryButton.visibility = View.VISIBLE
         editButton.visibility = View.VISIBLE
         playerOverlay.visibility = View.VISIBLE
         requestTopmostFocus()
+    }
+
+    private fun bridgeChannel(): BridgeChannel? = BridgeChannel.parse(playlistUrls.getOrNull(currentIndex))
+
+    private fun bridgeClient(): BridgeClient = bridge ?: BridgeClient().also { bridge = it }
+
+    /**
+     * For a stream-bridge channel, asks the bridge why it is not playing and passes the
+     * answer on; says nothing for other sources or when nothing is wrong.
+     */
+    private fun explainFailure(show: (String) -> Unit) {
+        val channel = bridgeChannel() ?: return
+        val token = ++failureReasonToken
+        val index = currentIndex
+        bridgeClient().reason(channel) { reason, provider ->
+            if (destroyed || token != failureReasonToken || index != currentIndex) return@reason
+            val text = when (reason) {
+                BridgeReason.NOT_STARTED -> getString(R.string.reason_not_started)
+                BridgeReason.ENDED -> getString(R.string.reason_ended)
+                BridgeReason.STRUGGLING -> getString(R.string.reason_struggling)
+                BridgeReason.BRIDGE_DOWN -> getString(R.string.reason_bridge_down)
+                BridgeReason.UNKNOWN_CHANNEL -> getString(R.string.reason_unknown)
+                BridgeReason.NONE -> null
+            }
+            if (text != null) show(if (provider != null) "$text ($provider)" else text)
+        }
+    }
+
+    private fun recordThisGame() {
+        val channel = bridgeChannel() ?: return
+        val title = channels.getOrNull(currentIndex).orEmpty()
+        bridgeClient().record(channel, title) { result ->
+            if (destroyed) return@record
+            toast(
+                when (result) {
+                    BridgeClient.Recording.STARTED -> R.string.record_started
+                    BridgeClient.Recording.ALREADY -> R.string.record_already
+                    BridgeClient.Recording.UNAVAILABLE -> R.string.record_unavailable
+                    BridgeClient.Recording.FAILED -> R.string.record_failed
+                },
+            )
+        }
     }
 
     private fun showPlayerEnded() {
@@ -2722,6 +2832,14 @@ class MainActivity : Activity(), MpvController.Listener {
                 getString(R.string.menu_row_format, getString(R.string.menu_teams), followedTeams.size.toString()),
             ) { showMenuTeams() },
         )
+        if (bridgeChannel() != null) {
+            rows.add(
+                MenuRow(getString(R.string.menu_record)) {
+                    hideContextMenu()
+                    recordThisGame()
+                },
+            )
+        }
         if (hasTwoSources()) {
             val other = getString(R.string.source_switch, sourceName(nextSource()))
             rows.add(MenuRow(other) { switchSource() })

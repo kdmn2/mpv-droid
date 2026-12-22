@@ -110,6 +110,16 @@
                 android:nextFocusUp="@id/epgInput" />
 
             <Button
+                android:id="@+id/upcomingButton"
+                style="@style/Widget.MpvDroid.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:nextFocusDown="@id/openButton"
+                android:nextFocusUp="@id/refreshButton"
+                android:visibility="gone" />
+
+            <Button
                 android:id="@+id/openButton"
                 style="@style/Widget.MpvDroid.Button"
                 android:layout_width="wrap_content"
@@ -178,6 +188,16 @@
                 android:layout_marginTop="8dp"
                 android:nextFocusDown="@id/openButton2"
                 android:nextFocusUp="@id/epgInput2" />
+
+            <Button
+                android:id="@+id/upcomingButton2"
+                style="@style/Widget.MpvDroid.Button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:nextFocusDown="@id/openButton2"
+                android:nextFocusUp="@id/refreshButton2"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/openButton2"

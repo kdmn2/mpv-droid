@@ -24,6 +24,13 @@ class SavedUrlStore(context: Context) {
         preferences.edit().putInt(key(KEY_REFRESH, source), minutes).apply()
     }
 
+    /** Whether a stream-bridge source also lists games that have not started yet. */
+    fun loadUpcoming(source: Int): Boolean = preferences.getBoolean(key(KEY_UPCOMING, source), false)
+
+    fun saveUpcoming(source: Int, enabled: Boolean) {
+        preferences.edit().putBoolean(key(KEY_UPCOMING, source), enabled).apply()
+    }
+
     /** The source that was playing last; falls back to the first one. */
     fun activeSource(): Int =
         preferences.getInt(KEY_ACTIVE, 0).takeIf { source ->
@@ -72,5 +79,6 @@ class SavedUrlStore(context: Context) {
         private const val KEY_CHANNEL = "channel"
         private const val KEY_ACTIVE = "source"
         private const val KEY_REFRESH = "refresh"
+        private const val KEY_UPCOMING = "upcoming"
     }
 }
