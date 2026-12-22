@@ -240,19 +240,44 @@ local function play(game)
     osd(game.title, 3)
 end
 
+--- Posts [body] as JSON; [done] gets the HTTP status (0 when unreachable) and the reply.
+local function post(url, body, done)
+    mp.command_native_async({
+        name = "subprocess", capture_stdout = true, playback_only = false,
+        args = { "curl", "-s", "-m", "20", "-w", "\n%{http_code}", "-X", "POST",
+            "-H", "Content-Type: application/json", "-d", utils.format_json(body), url },
+    }, function(ok, result)
+        if not (ok and result and result.status == 0) then return done(0, "") end
+        local reply, status = result.stdout:match("^(.*)\n(%d+)%s*$")
+        done(tonumber(status) or 0, reply or "")
+    end)
+end
+
+--- Records a game on the bridge: by its guide times when it has them (from kickoff,
+--- or from now, until it ends, plus 30 minutes), otherwise from now.
 local function record(game_url, title)
     local channel = core.bridge_channel(game_url)
     if not channel then return osd("This is not a stream-bridge channel") end
-    local body = utils.format_json({
-        action = "record-now", channelId = channel.id, title = title or "",
-        requestId = string.format("mpv-%d-%d", os.time(), math.random(100000)),
-    })
-    fetch(channel.base .. "/api/recordings", function(reply)
-        if not reply then return osd("Could not start the recording") end
-        if reply:find('"duplicate"%s*:%s*true') then return osd("Already recording this game") end
-        if reply:find('"ok"%s*:%s*true') then return osd("Recording started on stream-bridge") end
-        osd("Could not start the recording")
-    end, { "-X", "POST", "-H", "Content-Type: application/json", "-d", body })
+    local function send(action, done)
+        post(channel.base .. "/api/recordings", {
+            action = action, channelId = channel.id, title = title or "",
+            postRollSec = action == "schedule" and 1800 or nil,
+            requestId = string.format("mpv-%d-%d", os.time(), math.random(1000000)),
+        }, done)
+    end
+    local function report(status, reply)
+        if status == 503 then return osd("Recording is switched off on stream-bridge") end
+        if status ~= 200 then return osd("Could not record this game") end
+        if reply:find('"duplicate"%s*:%s*true') then
+            return osd("This game is already being recorded or scheduled")
+        end
+        if reply:find('"state"%s*:%s*"scheduled"') then return osd("Recording scheduled on stream-bridge") end
+        osd("Recording started on stream-bridge")
+    end
+    send("schedule", function(status, reply)
+        if status == 404 or status == 409 then return send("record-now", report) end
+        report(status, reply)
+    end)
 end
 
 --- Follow or unfollow the sides of [title], from a small list.

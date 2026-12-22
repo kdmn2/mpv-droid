@@ -38,7 +38,11 @@
     <string name="duration_days">%1$d days</string>
     <string name="menu_record">Record this game</string>
     <string name="record_started">Recording started on stream-bridge</string>
-    <string name="record_already">Already recording this game</string>
+    <string name="record_scheduled">Recording scheduled on stream-bridge</string>
+    <string name="record_already">This game is already being recorded or scheduled</string>
+    <string name="upcoming_starts">This game starts at %1$s.</string>
+    <string name="upcoming_record">Record</string>
+    <string name="upcoming_open">Open anyway</string>
     <string name="record_unavailable">Recording is switched off on stream-bridge</string>
     <string name="record_failed">Could not start the recording</string>
     <string name="reason_not_started">This game has not started yet</string>

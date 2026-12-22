@@ -10,7 +10,7 @@ one Lua script adds what the app does for games.
 | `Enter` | list | Plays the game. An unstarted game needs a second `Enter`. |
 | `f` | list | Follow or stop following a team of the highlighted game. |
 | `/` | list | Search: type words of the title, the list narrows as you type. |
-| `r` | list | Starts a recording on stream-bridge. |
+| `r` | list | Records on stream-bridge: an upcoming game is scheduled, a live one is recorded until it ends (plus 30 minutes). |
 | `u` | list | Shows or hides upcoming games. |
 | `F`, `R` | while playing | Follow a team, or record, for the game now playing. |
 | `Esc` | list | Closes it. |

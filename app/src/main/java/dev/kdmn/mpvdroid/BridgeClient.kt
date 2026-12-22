@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import dev.kdmn.mpvdroid.core.BridgeChannel
 import dev.kdmn.mpvdroid.core.BridgeReason
+import dev.kdmn.mpvdroid.core.BridgeRecording
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -12,7 +13,7 @@ import java.util.concurrent.Executors
 
 /** Talks to stream-bridge about the channel being watched. Addresses are never logged. */
 class BridgeClient {
-    enum class Recording { STARTED, ALREADY, UNAVAILABLE, FAILED }
+    enum class Recording { STARTED, SCHEDULED, ALREADY, UNAVAILABLE, FAILED }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -48,31 +49,47 @@ class BridgeClient {
     fun record(channel: BridgeChannel, title: String, done: (Recording) -> Unit) {
         run(
             work = {
-                val connection = open("${channel.baseUrl}/api/recordings", "POST")
-                try {
-                    connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", "application/json")
-                    val body = JSONObject()
-                        .put("action", "record-now")
-                        .put("channelId", channel.id)
-                        .put("title", title.take(200))
-                        .put("requestId", UUID.randomUUID().toString())
-                    connection.outputStream.use { it.write(body.toString().toByteArray()) }
-                    when (connection.responseCode) {
-                        HttpURLConnection.HTTP_OK -> {
-                            val reply = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                            if (reply.optBoolean("duplicate")) Recording.ALREADY else Recording.STARTED
-                        }
-                        HttpURLConnection.HTTP_UNAVAILABLE -> Recording.UNAVAILABLE
-                        else -> Recording.FAILED
-                    }
-                } finally {
-                    connection.disconnect()
+                val scheduled = post(channel, title, BridgeRecording.SCHEDULE)
+                if (BridgeRecording.fallsBack(scheduled.first)) {
+                    post(channel, title, BridgeRecording.RECORD_NOW).second
+                } else {
+                    scheduled.second
                 }
             },
             failed = { Recording.FAILED },
             done = done,
         )
+    }
+
+    private fun post(channel: BridgeChannel, title: String, action: String): Pair<Int, Recording> {
+        val connection = open("${channel.baseUrl}/api/recordings", "POST")
+        try {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            val body = JSONObject()
+                .put("action", action)
+                .put("channelId", channel.id)
+                .put("title", title.take(200))
+                .put("requestId", UUID.randomUUID().toString())
+            if (action == BridgeRecording.SCHEDULE) body.put("postRollSec", BridgeRecording.POST_ROLL_SECONDS)
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            val status = connection.responseCode
+            val result = when (status) {
+                HttpURLConnection.HTTP_OK -> {
+                    val reply = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                    when {
+                        reply.optBoolean("duplicate") -> Recording.ALREADY
+                        reply.optJSONObject("job")?.optString("state") == "scheduled" -> Recording.SCHEDULED
+                        else -> Recording.STARTED
+                    }
+                }
+                HttpURLConnection.HTTP_UNAVAILABLE -> Recording.UNAVAILABLE
+                else -> Recording.FAILED
+            }
+            return status to result
+        } finally {
+            connection.disconnect()
+        }
     }
 
     fun close() {

@@ -2233,6 +2233,29 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun onBrowserChannelChosen(canonicalIndex: Int) {
         // A game that has not begun cannot play yet; a second press tries anyway.
         val upcoming = channelProgramme(canonicalIndex) as? ProgrammeLine.Upcoming
+        val bridged = BridgeChannel.parse(playlistUrls.getOrNull(canonicalIndex))
+        if (upcoming != null && bridged != null) {
+            offerUpcoming(canonicalIndex, bridged, upcoming.start)
+            return
+        }
+        openChosenChannel(canonicalIndex, upcoming)
+    }
+
+    /** A stream-bridge game that has not begun can be scheduled, or opened anyway. */
+    private fun offerUpcoming(index: Int, channel: BridgeChannel, start: Long) {
+        val title = channels.getOrNull(index).orEmpty()
+        val time = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(start))
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(getString(R.string.upcoming_starts, time))
+            .setPositiveButton(R.string.upcoming_record) { _, _ -> recordGame(channel, title) }
+            .setNeutralButton(R.string.upcoming_open) { _, _ -> openChosenChannel(index, null) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
+    }
+
+    private fun openChosenChannel(canonicalIndex: Int, upcoming: ProgrammeLine.Upcoming?) {
         val now = SystemClock.elapsedRealtime()
         if (upcoming != null && !(upcomingTapIndex == canonicalIndex && now - upcomingTapAt < 4_000L)) {
             upcomingTapIndex = canonicalIndex
@@ -2571,12 +2594,16 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun recordThisGame() {
         val channel = bridgeChannel() ?: return
-        val title = channels.getOrNull(currentIndex).orEmpty()
+        recordGame(channel, channels.getOrNull(currentIndex).orEmpty())
+    }
+
+    private fun recordGame(channel: BridgeChannel, title: String) {
         bridgeClient().record(channel, title) { result ->
             if (destroyed) return@record
             toast(
                 when (result) {
                     BridgeClient.Recording.STARTED -> R.string.record_started
+                    BridgeClient.Recording.SCHEDULED -> R.string.record_scheduled
                     BridgeClient.Recording.ALREADY -> R.string.record_already
                     BridgeClient.Recording.UNAVAILABLE -> R.string.record_unavailable
                     BridgeClient.Recording.FAILED -> R.string.record_failed
