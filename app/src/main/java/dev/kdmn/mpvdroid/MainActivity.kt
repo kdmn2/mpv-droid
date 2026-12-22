@@ -3001,6 +3001,12 @@ class MainActivity : Activity(), MpvController.Listener {
     private fun chooseTrack(kind: TrackKind, choice: TrackChoice) {
         if (controller?.selectTrack(kind, choice.propertyValue) == true) {
             menuSelections = menuSelections + (kind to choice.propertyValue)
+            // Direct output cannot draw subtitles: draw normally while they are on.
+            if (kind == TrackKind.SUBTITLE && VideoOutputStore(this).isDirect()) {
+                val off = choice.propertyValue == "no"
+                controller?.setDirectVideo(off)
+                if (!off) toast(R.string.subtitles_need_standard)
+            }
         }
         if (menuOpenedFromBar) dismissTrackMenu() else showMenuMain()
     }
