@@ -72,6 +72,11 @@ print(text.replace("\\N", "\n"))
 if "stream-bridge games" not in text:
     sys.exit("menu did not open")
 # Follow a team of the highlighted game, then check it was saved and listed first.
+# Move down to the first row that is a game (has two teams); channels like "NFL Network" have none.
+for _ in range(30):
+    if " at " in shown[-1].split("▶")[1].split("\\N")[0]:
+        break
+    bindings["bridge-menu-DOWN"]()
 bindings["bridge-menu-f"]()
 follow = shown[-1].replace("\\N", "\n")
 print(follow)
