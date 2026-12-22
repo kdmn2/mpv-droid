@@ -204,19 +204,22 @@ local function open_menu(spec)
         if item and menu.on_select then menu.on_select(item) end
     end)
     bind("ESC", function() if menu.on_back then menu.on_back() else close_menu() end end)
-    bind("BS", function() if menu.on_back then menu.on_back() else close_menu() end end)
+    bind("BS", function()
+        if menu.on_backspace then menu.on_backspace()
+        elseif menu.on_back then menu.on_back()
+        else close_menu() end
+    end)
     for key, fn in pairs(menu.extra or {}) do
         mp.add_forced_key_binding(key, "bridge-menu-" .. key, function()
-            local item = menu.items[menu.selected]
-            if item then fn(item) end
-        end)
+            fn(menu.items[menu.selected])
+        end, { repeatable = true })
     end
     render()
 end
 
 -- ── actions ────────────────────────────────────────────────────────────────
 
-local open_games
+local open_games, search_menu
 
 local function play(game)
     local time = game.time
@@ -286,7 +289,48 @@ local function follow_menu(title, back)
     })
 end
 
-function open_games()
+--- Search by typing: every word must appear in the title. Works on any mpv version.
+search_menu = function(text)
+    local function found()
+        local out = {}
+        for _, game in ipairs(games) do
+            local all = true
+            for word in text:lower():gmatch("%S+") do
+                if not game.title:lower():find(word, 1, true) then all = false end
+            end
+            if all then
+                out[#out + 1] = { label = game.title, game = game, note = core.when_text(game.time, os.time()) }
+            end
+        end
+        return out
+    end
+    local extra = {}
+    local function typed(char)
+        return function() text = text .. char; menu.title = "Search: " .. text .. "_"
+            menu.items = found(); menu.selected = 1; menu.top = 1; render() end
+    end
+    for c in ("abcdefghijklmnopqrstuvwxyz0123456789"):gmatch(".") do
+        extra[c] = typed(c)
+        extra[c:upper()] = typed(c)
+    end
+    extra["SPACE"] = typed(" ")
+    extra["."] = typed(".")
+    extra["-"] = typed("-")
+    open_menu({
+        title = "Search: " .. text .. "_", items = found(), empty = "No game found",
+        footer = "Type to filter   Up/Down: choose   Enter: play   Backspace: erase   Esc: back",
+        extra = extra,
+        on_select = function(item) if item then play(item.game) end end,
+        on_backspace = function()
+            text = text:sub(1, -2)
+            menu.title = "Search: " .. text .. "_"
+            menu.items = found(); menu.selected = 1; menu.top = 1; render()
+        end,
+        on_back = function() open_games() end,
+    })
+end
+
+open_games = function()
     local rows = core.order(games, followed, os.time())
     local items, previous = {}, nil
     for _, row in ipairs(rows) do
@@ -308,36 +352,13 @@ function open_games()
             on_select = function(item) if item.game then play(item.game) end end,
             on_refresh = function() open_games() end,
             extra = {
-                f = function(item) if item.game then follow_menu(item.game.title, open_games) end end,
-                r = function(item) if item.game then record(item.game.url, item.game.title) end end,
+                f = function(item) if item and item.game then follow_menu(item.game.title, open_games) end end,
+                r = function(item) if item and item.game then record(item.game.url, item.game.title) end end,
                 u = function()
                     opts.upcoming = not opts.upcoming
                     refresh(function() open_games() end)
                 end,
-                ["/"] = function()
-                    if not (mp.input and mp.input.get) then return osd("Search needs mpv 0.38 or newer") end
-                    mp.input.get({
-                        prompt = "Search:",
-                        submit = function(text)
-                            local found = {}
-                            for _, game in ipairs(games) do
-                                local all = true
-                                for word in text:lower():gmatch("%S+") do
-                                    if not game.title:lower():find(word, 1, true) then all = false end
-                                end
-                                if all then found[#found + 1] = { label = game.title, game = game,
-                                    note = core.when_text(game.time, os.time()) } end
-                            end
-                            mp.input.terminate()
-                            open_menu({
-                                title = "Search: " .. text, items = found, empty = "No game found",
-                                on_select = function(item) play(item.game) end,
-                                on_back = open_games,
-                                footer = "Esc: back",
-                            })
-                        end,
-                    })
-                end,
+                ["/"] = function() search_menu("") end,
             },
         }
     end

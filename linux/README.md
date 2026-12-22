@@ -9,7 +9,7 @@ one Lua script adds what the app does for games.
 | `g` | anywhere | Opens the game list: followed teams first, then live games by group, then upcoming ones by start time. Each row says "started 41 min ago" or "starts 20:15, in 2 h". |
 | `Enter` | list | Plays the game. An unstarted game needs a second `Enter`. |
 | `f` | list | Follow or stop following a team of the highlighted game. |
-| `/` | list | Search by words in the title (mpv 0.38 or newer). |
+| `/` | list | Search: type words of the title, the list narrows as you type. |
 | `r` | list | Starts a recording on stream-bridge. |
 | `u` | list | Shows or hides upcoming games. |
 | `F`, `R` | while playing | Follow a team, or record, for the game now playing. |

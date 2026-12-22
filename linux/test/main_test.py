@@ -87,7 +87,21 @@ saved = open("/tmp/mpv-bridge-test-teams.txt").read().split("\n")[0]
 print("saved:", saved)
 if not saved:
     sys.exit("team was not saved")
+bindings["bridge-menu-ESC"]()  # back from the follow list
+# Search: typing narrows the list, Backspace widens it, Esc returns to the list.
+bindings["bridge-menu-/"]()
+for c in "nfl":
+    bindings["bridge-menu-" + c]()
+narrowed = shown[-1].replace("\\N", "\n")
+print(narrowed)
+if "Search: nfl_" not in narrowed or "Houston" in narrowed:
+    sys.exit("search did not narrow the list")
+bindings["bridge-menu-BS"]()
+if "Search: nf_" not in shown[-1]:
+    sys.exit("backspace did not erase")
 bindings["bridge-menu-ESC"]()
+if "stream-bridge games" not in shown[-1]:
+    sys.exit("Esc did not return to the list")
 bindings["bridge-menu-ESC"]()
 if shown[-1] != "<closed>":
     sys.exit("menu did not close")
