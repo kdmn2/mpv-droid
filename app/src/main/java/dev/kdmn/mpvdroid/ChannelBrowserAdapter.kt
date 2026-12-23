@@ -14,6 +14,7 @@ import android.widget.TextView
 import dev.kdmn.mpvdroid.core.ChannelBrowserRow
 import dev.kdmn.mpvdroid.core.ChannelBrowserRows
 import dev.kdmn.mpvdroid.core.DisplaySettings
+import dev.kdmn.mpvdroid.core.GameRow
 import dev.kdmn.mpvdroid.core.ProgrammeDisplay
 
 /**
@@ -33,6 +34,11 @@ class ChannelBrowserAdapter(
 
     /** What is on now, per canonical index; null hides the second line. */
     var programme: (Int) -> String? = { null }
+
+    /** The badge beside a game: LIVE, or when it starts. */
+    var status: (Int) -> Status? = { null }
+
+    class Status(val text: String, val live: Boolean)
 
     var style: DisplaySettings = DisplaySettings()
         set(value) {
@@ -84,12 +90,14 @@ class ChannelBrowserAdapter(
         )
         when (row) {
             is ChannelBrowserRow.GroupHeader -> {
+                title.setTextColor(context.getColor(R.color.accent))
                 val name = row.group ?: context.getString(R.string.groups_ungrouped)
                 title.text = if (row.collapsed) "▸  $name  (${row.size})" else "▾  $name"
                 view.minimumHeight = 0
                 view.setPadding(view.paddingLeft, dp(style.spacing.rowPaddingDp * 2), view.paddingRight, dp(2))
             }
             is ChannelBrowserRow.FollowedHeader -> {
+                title.setTextColor(context.getColor(R.color.follow))
                 val name = context.getString(R.string.followed_teams)
                 title.text = if (row.collapsed) "▸  $name  (${row.size})" else "▾  $name"
                 view.minimumHeight = 0
@@ -99,6 +107,7 @@ class ChannelBrowserAdapter(
                 view, title, detail, row.canonicalIndex, row.label, false,
             )
             is ChannelBrowserRow.FavoritesHeader -> {
+                title.setTextColor(context.getColor(R.color.accent))
                 val name = context.getString(R.string.favorites)
                 title.text = if (row.collapsed) "▸  $name  (${row.size})" else "▾  $name"
                 view.minimumHeight = 0
@@ -134,7 +143,13 @@ class ChannelBrowserAdapter(
         star: Boolean,
     ) {
         val playing = index == nowPlaying
-        var name = label
+        var name = GameRow.title(label)
+        val badge = index?.takeIf { style.programme != ProgrammeDisplay.HIDDEN }?.let(status)
+        val statusView = view.findViewById<TextView>(R.id.rowStatus)
+        view.findViewById<View>(R.id.rowStatusBox).visibility = if (badge == null) View.GONE else View.VISIBLE
+        statusView.text = badge?.text.orEmpty()
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (badge?.live == true) 11f else 15f)
+        if (badge?.live == true) statusView.setBackgroundResource(R.drawable.live_badge) else statusView.background = null
         if (style.channelNumbers && index != null) name = "${index + 1}. $name"
         if (star) name = "★ $name"
         if (playing) name = context.getString(R.string.channels_now_playing, name)
