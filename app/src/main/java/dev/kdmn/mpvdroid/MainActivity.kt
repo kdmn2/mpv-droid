@@ -1197,7 +1197,11 @@ class MainActivity : Activity(), MpvController.Listener {
             .setMessage(R.string.update_message)
             .setPositiveButton(R.string.update_now) { _, _ ->
                 toast(R.string.update_downloading)
-                current.install(release) { if (!destroyed) toast(R.string.update_failed) }
+                current.install(release) { reason ->
+                    if (destroyed) return@install
+                    val message = getString(R.string.update_failed_reason, reason)
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
             }
             .setNegativeButton(R.string.update_later, null)
             .show()

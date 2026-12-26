@@ -45,12 +45,12 @@ class AppUpdater(private val context: Context) {
     }
 
     /** Downloads [release] and asks Android to install it; [failed] runs if it cannot. */
-    fun install(release: Release, failed: () -> Unit) {
+    fun install(release: Release, failed: (reason: String) -> Unit) {
         if (executor.isShutdown) return
         listen(failed)
         executor.execute {
             runCatching { commit(download(release)) }
-                .onFailure { mainHandler.post(failed) }
+                .onFailure { error -> mainHandler.post { failed(error.message ?: error.javaClass.simpleName) } }
         }
     }
 
@@ -151,7 +151,7 @@ class AppUpdater(private val context: Context) {
         apk.delete()
     }
 
-    private fun listen(failed: () -> Unit) {
+    private fun listen(failed: (String) -> Unit) {
         if (receiver != null) return
         val created = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -159,13 +159,15 @@ class AppUpdater(private val context: Context) {
                     PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                         @Suppress("DEPRECATION")
                         val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                        if (confirm == null) return failed()
+                        if (confirm == null) return failed("No confirmation screen")
                         runCatching {
                             context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }.onFailure { failed() }
+                        }.onFailure { failed("No confirmation screen") }
                     }
                     PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
-                    else -> failed()
+                    else -> failed(
+                        intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Android refused it",
+                    )
                 }
             }
         }
