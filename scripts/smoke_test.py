@@ -107,9 +107,9 @@ def restart(source):
 def to_video():
     for _ in range(6):
         names = [t for t, *_ in screen()]
-        if find("Stay") and not find("Playback menu"):
+        if find("Stay") and not find("contextTitle"):
             tap("Stay")
-        elif any(n.startswith(("Playback menu", "Channels", "Audio", "Subtitles", "Settings", "Follow", "Search")) for n in names):
+        elif any(n.startswith(("Menu", "Channels", "Audio", "Subtitles", "Settings", "Follow", "Search")) for n in names):
             key("BACK")
         else:
             return
@@ -118,7 +118,7 @@ def to_video():
 def open_menu(item):
     to_video()
     long_ok()
-    if not find("Playback menu"):
+    if not find("contextTitle"):
         long_ok()
     if not find(item):
         key(*["DPAD_DOWN"] * 16, pause=0.12)
@@ -130,10 +130,10 @@ def open_menu(item):
 
 def walk(name):
     print(f"\n== {name}")
-    for item in ("Audio:", "Subtitles:", "Video:", "Channels:", "Follow teams", "Stream information",
+    for item in ("Audio", "Subtitles", "Video", "Channels", "Follow teams", "Stream information",
                  "Statistics", "Settings", "Second stream", "Reload playlist", "Check for updates"):
         if open_menu(item):
-            if item in ("Audio:", "Subtitles:", "Video:"):
+            if item in ("Audio", "Subtitles", "Video"):
                 key("DPAD_CENTER")
             time.sleep(1.5 if item != "Reload playlist" else 12)
             check(f"{name}: {item}")

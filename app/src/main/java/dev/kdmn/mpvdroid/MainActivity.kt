@@ -150,6 +150,9 @@ class MainActivity : Activity(), MpvController.Listener {
     private lateinit var channelList: ListView
     private lateinit var emptyMessage: TextView
     private lateinit var browserSettingsButton: Button
+    private lateinit var recordButton: Button
+    private lateinit var followButton: Button
+    private lateinit var moreButton: Button
     private lateinit var secondStreamContainer: FrameLayout
     private lateinit var secondarySurfaceView: SurfaceView
     private lateinit var secondStreamStatus: TextView
@@ -185,7 +188,7 @@ class MainActivity : Activity(), MpvController.Listener {
     private lateinit var contextOverlay: FrameLayout
     private lateinit var contextTitle: TextView
     private lateinit var contextList: ListView
-    private lateinit var contextAdapter: ArrayAdapter<MenuRow>
+    private lateinit var contextAdapter: MenuAdapter
 
     private var controller: MpvController? = null
     private lateinit var secondStream: SecondStreamCoordinator
@@ -284,13 +287,6 @@ class MainActivity : Activity(), MpvController.Listener {
     private val reconnect = Runnable { reconnectNow() }
     private var reconnectPending = false
     private var activityVisible = false
-
-    private class MenuRow(
-        private val label: String,
-        val action: (() -> Unit)?,
-    ) {
-        override fun toString(): String = label
-    }
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val centerTracker = CenterPressTracker()
@@ -473,7 +469,8 @@ class MainActivity : Activity(), MpvController.Listener {
         openButton2.setOnClickListener { openUrl(1) }
         uploadButton.setOnClickListener { showUploadScreen() }
         sourceButton.setOnClickListener { switchSource() }
-        channelAdapter.programme = ::programmeText
+        channelAdapter.programme = ::rowDetail
+        channelAdapter.status = ::rowStatus
         urlSettingsButton.setOnClickListener { openSettings(SettingsReturn.URL) }
         retryButton.setOnClickListener { retryCurrent() }
         editButton.setOnClickListener { editUrl() }
@@ -495,6 +492,9 @@ class MainActivity : Activity(), MpvController.Listener {
         previousButton.setOnClickListener { stepChannel(-1) }
         nextButton.setOnClickListener { stepChannel(1) }
         channelsButton.setOnClickListener { openChannelsFromPlayer() }
+        recordButton.setOnClickListener { recordThisGame() }
+        followButton.setOnClickListener { openMenuFromBar { showMenuTeams() } }
+        moreButton.setOnClickListener { openMenuFromBar { showMenuMain() } }
         settingsButton.setOnClickListener { openSettings(SettingsReturn.TRANSPORT) }
 
         transportProgress.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -631,6 +631,9 @@ class MainActivity : Activity(), MpvController.Listener {
         channelSpinner = findViewById(R.id.channelSpinner)
         channelsButton = findViewById(R.id.channelsButton)
         settingsButton = findViewById(R.id.settingsButton)
+        recordButton = findViewById(R.id.recordButton)
+        followButton = findViewById(R.id.followButton)
+        moreButton = findViewById(R.id.moreButton)
 
         settingsOverlay = findViewById(R.id.settingsOverlay)
         settingsList = findViewById(R.id.settingsList)
@@ -645,12 +648,7 @@ class MainActivity : Activity(), MpvController.Listener {
         contextOverlay = findViewById(R.id.contextOverlay)
         contextTitle = findViewById(R.id.contextTitle)
         contextList = findViewById(R.id.contextList)
-        contextAdapter = ArrayAdapter(
-            this,
-            R.layout.item_menu,
-            android.R.id.text1,
-            mutableListOf(),
-        )
+        contextAdapter = MenuAdapter(this)
         contextList.adapter = contextAdapter
     }
 
@@ -1072,7 +1070,10 @@ class MainActivity : Activity(), MpvController.Listener {
             view == previousButton ||
             view == nextButton ||
             view == channelsButton ||
-            view == settingsButton
+            view == settingsButton ||
+            view == recordButton ||
+            view == followButton ||
+            view == moreButton
 
     /** Saves every source as typed, then plays [source]. */
     private fun openUrl(source: Int) {
@@ -1970,7 +1971,8 @@ class MainActivity : Activity(), MpvController.Listener {
             lastFocusedCanonical = it
             channelList.setItemChecked(display, true)
         }
-        channelList.setSelection(display)
+        // Leave room above the playing channel, so followed and favorite games stay in view.
+        channelList.setSelectionFromTop(display, (LIST_LEAD_DP * resources.displayMetrics.density).toInt())
         if (isBrowserTopmost()) channelList.requestFocus()
     }
 
@@ -2448,6 +2450,22 @@ class MainActivity : Activity(), MpvController.Listener {
         null -> null
     }
 
+    /** The list's second line; the start time itself is in the badge beside it. */
+    private fun rowDetail(index: Int): String? = when (val line = channelProgramme(index)) {
+        is ProgrammeLine.Upcoming -> getString(R.string.programme_in, duration(line.minutesUntil))
+        is ProgrammeLine.Started -> getString(R.string.programme_elapsed, duration(line.minutes))
+        else -> programmeText(index)
+    }
+
+    private fun rowStatus(index: Int): ChannelBrowserAdapter.Status? = when (val line = channelProgramme(index)) {
+        is ProgrammeLine.Started -> ChannelBrowserAdapter.Status(getString(R.string.badge_live), true)
+        is ProgrammeLine.Upcoming -> ChannelBrowserAdapter.Status(
+            android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(line.start)),
+            false,
+        )
+        else -> null
+    }
+
     private fun duration(minutes: Int): String = when {
         minutes < 60 -> getString(R.string.duration_minutes, minutes)
         minutes < 24 * 60 -> getString(R.string.duration_hours, minutes / 60, minutes % 60)
@@ -2692,7 +2710,13 @@ class MainActivity : Activity(), MpvController.Listener {
             ?: getString(R.string.transport_title_default)
         if (transportTitle.text != title) transportTitle.text = title
         updateCompactStats()
-        val programme = programmeLine(currentIndex)
+        recordButton.visibility = if (bridgeChannel() != null) View.VISIBLE else View.GONE
+        // When the guide only repeats the game's name, say how far in it is instead.
+        val programme = if (channelProgramme(currentIndex) is ProgrammeLine.Started) {
+            programmeText(currentIndex)
+        } else {
+            programmeLine(currentIndex)
+        }
         if (transportEpg.text.toString() != programme.orEmpty()) transportEpg.text = programme
         transportEpg.visibility = if (programme == null) View.GONE else View.VISIBLE
 
@@ -2764,6 +2788,7 @@ class MainActivity : Activity(), MpvController.Listener {
             if (paused) R.string.transport_play_description
             else R.string.transport_pause_description,
         )
+        playPauseButton.setText(if (paused) R.string.bar_play else R.string.bar_pause)
         playPauseButton.contentDescription = description
         playPauseButton.tooltipText = description
     }
@@ -2791,6 +2816,13 @@ class MainActivity : Activity(), MpvController.Listener {
         menuLevel = MenuLevel.MAIN
         contextOverlay.visibility = View.VISIBLE
         showMenuMain()
+    }
+
+    /** Follow and More on the bar open the menu, and Back closes it to the video. */
+    private fun openMenuFromBar(show: () -> Unit) {
+        hideTransport()
+        showTrackMenu()
+        if (contextOverlay.visibility == View.VISIBLE) show()
     }
 
     /** The bar's audio and subtitle buttons open that list directly. */
@@ -2911,88 +2943,88 @@ class MainActivity : Activity(), MpvController.Listener {
 
     private fun mainMenuRows(): List<MenuRow> {
         val visible = menuSettings.visibleFeatures().toSet()
-        val rows = ArrayList<MenuRow>(visible.size + 1)
-        for (kind in menuKindOrder()) {
-            if (kind.contextMenuFeature !in visible) continue
-            val title = getString(categoryTitleRes(kind))
-            rows.add(
-                MenuRow(getString(R.string.menu_row_format, title, selectionLabel(kind))) {
-                    showMenuCategory(kind)
-                },
+
+        val game = ArrayList<MenuRow>()
+        if (bridgeChannel() != null) {
+            game.add(
+                MenuRow(getString(R.string.menu_record), {
+                    hideContextMenu()
+                    recordThisGame()
+                }, R.drawable.ic_record),
             )
         }
+        game.add(
+            MenuRow(getString(R.string.menu_teams), { showMenuTeams() }, R.drawable.ic_follow, followedTeams.size.toString()),
+        )
+
+        val picture = ArrayList<MenuRow>()
+        for (kind in menuKindOrder()) {
+            if (kind.contextMenuFeature !in visible) continue
+            picture.add(
+                MenuRow(
+                    getString(categoryTitleRes(kind)),
+                    { showMenuCategory(kind) },
+                    when (kind) {
+                        TrackKind.AUDIO -> R.drawable.ic_audio
+                        TrackKind.SUBTITLE -> R.drawable.ic_tracks
+                        else -> R.drawable.ic_video
+                    },
+                    selectionLabel(kind),
+                ),
+            )
+        }
+        if (ContextMenuFeature.SECOND_STREAM in visible) {
+            picture.add(MenuRow(getString(R.string.menu_second_stream), { showMenuSecondStream() }, R.drawable.ic_pip))
+        }
+
+        val app = ArrayList<MenuRow>()
         if (ContextMenuFeature.CHANNELS in visible) {
-            val channelValue = if (channels.isEmpty()) {
+            val count = if (channels.isEmpty()) {
                 getString(R.string.menu_channel_none)
             } else {
                 getString(R.string.menu_channel_count, channels.size)
             }
-            rows.add(
-                MenuRow(
-                    getString(
-                        R.string.menu_row_format,
-                        getString(R.string.menu_channels),
-                        channelValue,
-                    ),
-                ) { openChannelsFromPlayer() },
-            )
-        }
-        rows.add(MenuRow(getString(R.string.menu_reload_playlist)) { reloadPlaylist() })
-        rows.add(
-            MenuRow(
-                getString(R.string.menu_row_format, getString(R.string.menu_teams), followedTeams.size.toString()),
-            ) { showMenuTeams() },
-        )
-        if (bridgeChannel() != null) {
-            rows.add(
-                MenuRow(getString(R.string.menu_record)) {
-                    hideContextMenu()
-                    recordThisGame()
-                },
-            )
+            app.add(MenuRow(getString(R.string.menu_channels), { openChannelsFromPlayer() }, R.drawable.ic_channels, count))
         }
         if (hasTwoSources()) {
             val other = getString(R.string.source_switch, sourceName(nextSource()))
-            rows.add(MenuRow(other) { switchSource() })
+            app.add(MenuRow(other, { switchSource() }, R.drawable.ic_swap))
         }
-        if (ContextMenuFeature.SECOND_STREAM in visible) {
-            rows.add(
-                MenuRow(getString(R.string.menu_second_stream)) {
-                    showMenuSecondStream()
-                },
-            )
-        }
+        app.add(MenuRow(getString(R.string.menu_reload_playlist), { reloadPlaylist() }, R.drawable.ic_reload))
         if (ContextMenuFeature.STREAM_INFORMATION in visible) {
-            rows.add(
-                MenuRow(getString(R.string.menu_stream_information)) {
+            app.add(
+                MenuRow(getString(R.string.menu_stream_information), {
                     showDiagnostics(DiagnosticsMode.STREAM_INFORMATION)
-                },
+                }, R.drawable.ic_info),
             )
         }
         if (ContextMenuFeature.STATISTICS in visible) {
-            rows.add(
-                MenuRow(getString(R.string.menu_statistics)) {
+            app.add(
+                MenuRow(getString(R.string.menu_statistics), {
                     showDiagnostics(DiagnosticsMode.STATISTICS)
-                },
+                }, R.drawable.ic_stats),
             )
         }
         // Settings is never filtered: it is the way back to hidden entries.
-        rows.add(
-            MenuRow(getString(R.string.menu_settings)) {
-                openSettings(SettingsReturn.MENU)
-            },
-        )
-        rows.add(
-            MenuRow(getString(R.string.menu_change_url)) {
-                changeUrl()
-            },
-        )
-        rows.add(
-            MenuRow(getString(R.string.menu_check_updates)) {
+        app.add(MenuRow(getString(R.string.menu_settings), { openSettings(SettingsReturn.MENU) }, R.drawable.ic_settings))
+        app.add(MenuRow(getString(R.string.menu_change_url), { changeUrl() }, R.drawable.ic_link))
+        app.add(
+            MenuRow(getString(R.string.menu_check_updates), {
                 hideContextMenu()
                 checkForUpdate(asked = true)
-            },
+            }, R.drawable.ic_update),
         )
+
+        val rows = ArrayList<MenuRow>()
+        for ((title, section) in listOf(
+            R.string.menu_section_game to game,
+            R.string.menu_section_picture to picture,
+            R.string.menu_section_app to app,
+        )) {
+            if (section.isEmpty()) continue
+            rows.add(MenuRow(getString(title), null, header = true))
+            rows.addAll(section)
+        }
         return rows
     }
 
@@ -3073,7 +3105,8 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private fun populateMenu(rows: List<MenuRow>, selection: Int) {
-        val target = selection.coerceIn(0, maxOf(rows.lastIndex, 0))
+        var target = selection.coerceIn(0, maxOf(rows.lastIndex, 0))
+        while (target < rows.lastIndex && rows[target].header) target++
         contextAdapter.setNotifyOnChange(false)
         contextAdapter.clear()
         contextAdapter.addAll(rows)
@@ -3083,7 +3116,12 @@ class MainActivity : Activity(), MpvController.Listener {
         contextList.post {
             if (destroyed || contextOverlay.visibility != View.VISIBLE) return@post
             contextList.requestFocus()
-            contextList.setSelection(target)
+            // Keep the section heading in view above the first row.
+            if (target == 1 && rows.first().header) {
+                contextList.setSelectionFromTop(target, (32 * resources.displayMetrics.density).toInt())
+            } else {
+                contextList.setSelection(target)
+            }
         }
     }
 
@@ -3264,11 +3302,6 @@ class MainActivity : Activity(), MpvController.Listener {
         (panel.background.mutate() as? GradientDrawable)?.setColor(
             (display.panelOpacityPercent * 255 / 100 shl 24) or PANEL_RGB,
         )
-        val buttonSize = dp(if (compact) 48 else 64)
-        browserSettingsButton.layoutParams = browserSettingsButton.layoutParams.apply {
-            width = buttonSize
-            height = buttonSize
-        }
     }
 
     private fun buildPicturePage() {
@@ -3993,6 +4026,7 @@ class MainActivity : Activity(), MpvController.Listener {
     }
 
     private companion object {
+        const val LIST_LEAD_DP = 150
         const val SEEK_STEP_SECONDS = 10
         const val PLAYLIST_STALE_MS = 60_000L
         const val UPDATE_DELAY_MS = 15_000L
